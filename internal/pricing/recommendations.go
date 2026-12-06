@@ -104,47 +104,22 @@ func (c *Calculator) GetRecommendations(ctx context.Context, req *pbc.GetRecomme
 	}
 	if plans {
 		for _, kind := range []types.SupportedSavingsPlansType{types.SupportedSavingsPlansTypeComputeSp, types.SupportedSavingsPlansTypeEc2InstanceSp} {
-			if err := ceSource("savings plans "+string(kind), func(api *client.Client) ([]*pbc.Recommendation, error) {
-				in := costexplorer.GetSavingsPlansPurchaseRecommendationInput{SavingsPlansType: kind, LookbackPeriodInDays: types.LookbackPeriodInDaysThirtyDays, TermInYears: types.TermInYearsOneYear, PaymentOption: types.PaymentOptionNoUpfront, AccountScope: types.AccountScopePayer, Filter: recommendationAWSFilter(f)}
-				data, err := api.ListSavingsPlansRecommendations(ctx, in)
-				if err != nil {
-					return nil, recommendationFailure(err)
+			for _, offer := range c.commitmentOffers {
+				if err := ceSource("savings plans "+string(kind)+offer.sourceSuffix(), func(api *client.Client) ([]*pbc.Recommendation, error) {
+					return offer.savingsPlans(ctx, logger, api, kind, f)
+				}); err != nil {
+					return nil, err
 				}
-				mapped, err := mapSavingsPlansRecommendations(data)
-				if err != nil {
-					logger.Error().Err(err).Str("plan_type", string(kind)).Msg("invalid AWS Savings Plans recommendation data")
-					return nil, status.Error(codes.DataLoss, "invalid AWS recommendation data: Savings Plans")
-				}
-				return mapped, nil
-			}); err != nil {
-				return nil, err
 			}
 		}
 	}
 	for _, service := range reservations {
-		if err := ceSource("reservations "+service.code, func(api *client.Client) ([]*pbc.Recommendation, error) {
-			in := costexplorer.GetReservationPurchaseRecommendationInput{
-				Service: aws.String(service.name), AccountScope: types.AccountScopePayer,
-				LookbackPeriodInDays: types.LookbackPeriodInDaysThirtyDays,
-				TermInYears:          types.TermInYearsOneYear, PaymentOption: types.PaymentOptionNoUpfront,
+		for _, offer := range c.commitmentOffers {
+			if err := ceSource("reservations "+service.code+offer.sourceSuffix(), func(api *client.Client) ([]*pbc.Recommendation, error) {
+				return offer.reservations(ctx, logger, api, service, f.GetAccountId())
+			}); err != nil {
+				return nil, err
 			}
-			// This API accepts an AccountId directly; do not reuse the positive
-			// dimension filters supported by rightsizing and Savings Plans.
-			if account := f.GetAccountId(); account != "" {
-				in.AccountId = aws.String(account)
-			}
-			reservationPages, err := api.ListReservationRecommendations(ctx, in)
-			if err != nil {
-				return nil, recommendationFailure(err)
-			}
-			mapped, err := mapReservationRecommendations(service.code, reservationPages)
-			if err != nil {
-				logger.Error().Err(err).Str("service", service.code).Msg("invalid AWS reservation recommendation data")
-				return nil, status.Error(codes.DataLoss, "invalid AWS recommendation data: reservations")
-			}
-			return mapped, nil
-		}); err != nil {
-			return nil, err
 		}
 	}
 	if spotSelected {

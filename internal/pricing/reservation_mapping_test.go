@@ -44,7 +44,7 @@ func TestMapReservationRecommendations(t *testing.T) {
 		t.Run(tc.code, func(t *testing.T) {
 			pages := reservationFixture()
 			pages[0].Recommendations[0].RecommendationDetails[0].InstanceDetails = tc.details
-			recs, err := mapReservationRecommendations(tc.code, pages)
+			recs, err := mapReservationRecommendations(tc.code, pages, defaultCommitmentOffer())
 			require.NoError(t, err)
 			require.Len(t, recs, 1)
 			r := recs[0]
@@ -74,20 +74,20 @@ func TestMapReservationRecommendations(t *testing.T) {
 
 func TestReservationRecommendationIdentity(t *testing.T) {
 	pages := reservationFixture()
-	first, err := mapReservationRecommendations("AmazonRDS", pages)
+	first, err := mapReservationRecommendations("AmazonRDS", pages, defaultCommitmentOffer())
 	require.NoError(t, err)
 	pages[0].Metadata.GenerationTimestamp = aws.String("2026-10-21T15:00:00Z")
-	again, err := mapReservationRecommendations("AmazonRDS", pages)
+	again, err := mapReservationRecommendations("AmazonRDS", pages, defaultCommitmentOffer())
 	require.NoError(t, err)
 	require.Equal(t, first[0].Id, again[0].Id)
 	row := pages[0].Recommendations[0].RecommendationDetails[0]
 	row.InstanceDetails = &types.InstanceDetails{RDSInstanceDetails: &types.RDSInstanceDetails{InstanceType: aws.String("db.m5.large"), Region: aws.String("us-east-1"), DatabaseEngine: aws.String("PostgreSQL")}}
 	pages[0].Recommendations[0].RecommendationDetails = append(pages[0].Recommendations[0].RecommendationDetails, row)
-	recs, err := mapReservationRecommendations("AmazonRDS", pages)
+	recs, err := mapReservationRecommendations("AmazonRDS", pages, defaultCommitmentOffer())
 	require.NoError(t, err)
 	require.NotEqual(t, recs[0].Id, recs[1].Id, "different database engines must remain distinct")
 	pages[0].Recommendations[0].RecommendationDetails[0], pages[0].Recommendations[0].RecommendationDetails[1] = row, pages[0].Recommendations[0].RecommendationDetails[0]
-	reordered, err := mapReservationRecommendations("AmazonRDS", pages)
+	reordered, err := mapReservationRecommendations("AmazonRDS", pages, defaultCommitmentOffer())
 	require.NoError(t, err)
 	require.Equal(t, recs[0].Id, reordered[1].Id)
 }
@@ -119,7 +119,7 @@ func TestReservationRecommendationInvalidData(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			pages := reservationFixture()
 			tc.mutate(&pages[0].Recommendations[0].RecommendationDetails[0])
-			_, err := mapReservationRecommendations("AmazonRDS", pages)
+			_, err := mapReservationRecommendations("AmazonRDS", pages, defaultCommitmentOffer())
 			require.Error(t, err)
 		})
 	}
@@ -127,17 +127,17 @@ func TestReservationRecommendationInvalidData(t *testing.T) {
 
 func TestReservationRecommendationEmptyAndPayer(t *testing.T) {
 	for _, pages := range [][]costexplorer.GetReservationPurchaseRecommendationOutput{nil, {{}}, {{Recommendations: []types.ReservationPurchaseRecommendation{{}}}}} {
-		recs, err := mapReservationRecommendations("AmazonRDS", pages)
+		recs, err := mapReservationRecommendations("AmazonRDS", pages, defaultCommitmentOffer())
 		require.NoError(t, err)
 		require.Empty(t, recs)
 	}
 	pages := reservationFixture()
 	pages[0].Recommendations[0].RecommendationDetails[0].AccountId = nil
-	recs, err := mapReservationRecommendations("AmazonRDS", pages)
+	recs, err := mapReservationRecommendations("AmazonRDS", pages, defaultCommitmentOffer())
 	require.NoError(t, err)
 	require.Equal(t, "account:payer:reserved-instance:AmazonRDS", recs[0].Resource.Id)
 	require.NotContains(t, recs[0].Metadata, "account_id")
 	pages[0].Recommendations[0].AccountScope = types.AccountScopeLinked
-	_, err = mapReservationRecommendations("AmazonRDS", pages)
+	_, err = mapReservationRecommendations("AmazonRDS", pages, defaultCommitmentOffer())
 	require.Error(t, err)
 }

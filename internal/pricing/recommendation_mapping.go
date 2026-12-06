@@ -175,7 +175,7 @@ func mapRightsizingItem(metadata *types.RightsizingRecommendationMetadata, item 
 }
 
 // mapSavingsPlansRecommendations describes account purchase opportunities, not existing instances.
-func mapSavingsPlansRecommendations(pages []costexplorer.GetSavingsPlansPurchaseRecommendationOutput) ([]*pbc.Recommendation, error) {
+func mapSavingsPlansRecommendations(pages []costexplorer.GetSavingsPlansPurchaseRecommendationOutput, offer commitmentOffer) ([]*pbc.Recommendation, error) {
 	var result []*pbc.Recommendation
 	for _, page := range pages {
 		p := page.SavingsPlansPurchaseRecommendation
@@ -237,7 +237,8 @@ func mapSavingsPlansRecommendations(pages []costexplorer.GetSavingsPlansPurchase
 			if detailID != "" {
 				r.Id = recommendationSource + ":" + label + ":" + detailID
 			} else {
-				r.Id = recommendationID(label, recommendationSource, r.Resource.Id, r.ActionType.String(), string(p.SavingsPlansType), r.Resource.Region, r.Resource.Sku, offering, string(p.TermInYears), string(p.PaymentOption), aws.ToString(d.HourlyCommitmentToPurchase), aws.ToString(d.UpfrontCost))
+				term, payment := offer.identityTerms(p.TermInYears, p.PaymentOption)
+				r.Id = recommendationID(label, recommendationSource, r.Resource.Id, r.ActionType.String(), string(p.SavingsPlansType), r.Resource.Region, r.Resource.Sku, offering, term, payment, aws.ToString(d.HourlyCommitmentToPurchase), aws.ToString(d.UpfrontCost))
 			}
 			if page.Metadata != nil {
 				if e = setRecommendationTime(r, aws.ToString(page.Metadata.GenerationTimestamp)); e != nil {

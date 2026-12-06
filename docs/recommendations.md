@@ -72,23 +72,21 @@ sorting, and pagination.
 
 ## How each source is queried
 
-These parameters are fixed. Resource tags and request fields can't override them.
-
 **Rightsizing.** Service `AmazonEC2`, benefits considered, and same-instance-family
 targets. The plugin copies `TERMINATE` and `MODIFY` savings from AWS. For a modify
 recommendation, the first target that AWS flags as `DefaultTargetInstance` becomes
 the recommendation. If AWS flags none, the first target is the deterministic
 fallback. The plugin doesn't add alternative targets together.
 
-**Savings Plans.** Payer scope, `THIRTY_DAYS` lookback, `ONE_YEAR` term, and
-`NO_UPFRONT` payment, for both `COMPUTE_SP` and `EC2_INSTANCE_SP`. AWS supplies the
-savings estimate. Priority is the neutral `MEDIUM`, and confidence, return on
+**Savings Plans.** Payer scope and a `THIRTY_DAYS` lookback for both `COMPUTE_SP`
+and `EC2_INSTANCE_SP`. AWS supplies the savings estimate. Priority is the neutral
+`MEDIUM`, and confidence, return on
 investment, and break-even metrics are absent. AWS may omit the account ID on
 payer-scoped details. The plugin then uses resource `account:payer:savings-plan`
 and omits `account_id` metadata. A blank plan type with no details is an empty
 result.
 
-**Reservations.** Payer scope, `THIRTY_DAYS`, `ONE_YEAR`, and `NO_UPFRONT`. EC2
+**Reservations.** Payer scope and a `THIRTY_DAYS` lookback. EC2
 reservations are excluded, because EC2 commitment opportunities come from Savings
 Plans. MemoryDB and DynamoDB reservations are out of scope. Requests use AWS
 billing service names, and `metadata.service` identifies `AmazonRDS`,
@@ -110,6 +108,25 @@ retains actual and expected spend, and puts the unexpected spend in metadata
 `total_impact`. Anomalies contribute no estimated savings, and projection-period
 conversions don't change their impact. A confidence score is set only when the AWS
 score is already between 0 and 1.
+
+### Compare commitment offers
+
+Savings Plans and reservations default to one year and no upfront payment.
+Set `FINFOCUS_AWS_CE_COMMITMENT_TERMS=1y,3y` to include both terms, and set
+`FINFOCUS_AWS_CE_COMMITMENT_PAYMENT_OPTIONS` to a comma-separated list of
+`NO_UPFRONT`, `PARTIAL_UPFRONT`, and `ALL_UPFRONT` to compare payment options.
+Empty settings use the defaults. Invalid values stop startup.
+
+The plugin starts one AWS query per distinct term and payment pair for each
+selected plan type or reservation service. For example, two terms and two
+payment options start four queries per source, before pagination and retries.
+The RPC shares its request budget across the queries. A failed offer follows
+the same isolation rules as other failed sources.
+
+The response uses the AWS terms `ONE_YEAR` and `THREE_YEARS`. Offers from
+different combinations have distinct IDs. Page totals sum the returned offers.
+Offers for the same usage are alternatives, so use individual rows to compare
+their savings.
 
 ## Spot recommendations
 

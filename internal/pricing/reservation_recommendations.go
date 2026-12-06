@@ -55,7 +55,7 @@ func selectedReservationServices(req *pbc.GetRecommendationsRequest) []reservati
 	return selected
 }
 
-func mapReservationRecommendations(serviceCode string, pages []costexplorer.GetReservationPurchaseRecommendationOutput) ([]*pbc.Recommendation, error) {
+func mapReservationRecommendations(serviceCode string, pages []costexplorer.GetReservationPurchaseRecommendationOutput, offer commitmentOffer) ([]*pbc.Recommendation, error) {
 	var service reservationService
 	for _, candidate := range reservationServices {
 		if candidate.code == serviceCode {
@@ -70,7 +70,7 @@ func mapReservationRecommendations(serviceCode string, pages []costexplorer.GetR
 	for _, page := range pages {
 		for _, group := range page.Recommendations {
 			for _, detail := range group.RecommendationDetails {
-				r, err := mapReservationDetail(service, group, detail)
+				r, err := mapReservationDetail(service, group, detail, offer)
 				if err != nil {
 					return nil, err
 				}
@@ -90,7 +90,7 @@ func mapReservationRecommendations(serviceCode string, pages []costexplorer.GetR
 	return result, nil
 }
 
-func mapReservationDetail(service reservationService, group types.ReservationPurchaseRecommendation, d types.ReservationPurchaseRecommendationDetail) (*pbc.Recommendation, error) {
+func mapReservationDetail(service reservationService, group types.ReservationPurchaseRecommendation, d types.ReservationPurchaseRecommendationDetail, offer commitmentOffer) (*pbc.Recommendation, error) {
 	account := aws.ToString(d.AccountId)
 	if account == "" && group.AccountScope != types.AccountScopePayer {
 		return nil, fmt.Errorf("missing reservation account")
@@ -148,7 +148,8 @@ func mapReservationDetail(service reservationService, group types.ReservationPur
 		return nil, fmt.Errorf("invalid reservation instance details")
 	}
 	m["instance_details"] = string(identity)
-	r.Id = recommendationID(label, service.code, r.Resource.Id, string(group.AccountScope), string(group.TermInYears), string(group.PaymentOption), string(group.LookbackPeriodInDays), string(identity))
+	term, payment := offer.identityTerms(group.TermInYears, group.PaymentOption)
+	r.Id = recommendationID(label, service.code, r.Resource.Id, string(group.AccountScope), term, payment, string(group.LookbackPeriodInDays), string(identity))
 	return r, nil
 }
 

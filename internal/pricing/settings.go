@@ -22,6 +22,10 @@ const (
 	HealthEndpointEnv = "FINFOCUS_HEALTH_ENDPOINT"
 	// SpotComparisonEnv opts in to Spot quotes from GetProjectedCost and move-to-Spot GetRecommendations rows.
 	SpotComparisonEnv = "FINFOCUS_AWS_CE_SPOT_COMPARISON"
+	// CommitmentTermsEnv selects the AWS recommendation terms to query.
+	CommitmentTermsEnv = "FINFOCUS_AWS_CE_COMMITMENT_TERMS"
+	// CommitmentPaymentOptionsEnv selects the AWS recommendation payment options to query.
+	CommitmentPaymentOptionsEnv = "FINFOCUS_AWS_CE_COMMITMENT_PAYMENT_OPTIONS"
 	// WebEnabledEnv serves Connect, gRPC-Web, and gRPC on the plugin listener.
 	WebEnabledEnv = "FINFOCUS_WEB_ENABLED"
 	// CORSAllowedOriginsEnv is a comma-separated origin list. Empty disables CORS.
@@ -38,6 +42,14 @@ const (
 func pluginSettings() []*pbc.PluginSetting {
 	return []*pbc.PluginSetting{
 		{Key: "carbon_enabled", Env: CarbonEnabledEnv, Type: pbc.PluginSettingType_PLUGIN_SETTING_TYPE_BOOL, DefaultValue: "false", Description: "Enable historical aggregate AWS emissions reporting through GetCarbonEmissions. Requires a process restart."},
+		{
+			Key: "commitment_terms", Env: CommitmentTermsEnv, Type: pbc.PluginSettingType_PLUGIN_SETTING_TYPE_STRING,
+			DefaultValue: "1y", Description: "Comma-separated commitment recommendation terms: 1y and 3y. Requires a process restart.",
+		},
+		{
+			Key: "commitment_payment_options", Env: CommitmentPaymentOptionsEnv, Type: pbc.PluginSettingType_PLUGIN_SETTING_TYPE_STRING,
+			DefaultValue: "NO_UPFRONT", Description: "Comma-separated payment options: NO_UPFRONT, PARTIAL_UPFRONT, ALL_UPFRONT. Requires a process restart.",
+		},
 		{
 			Key:         "plugin_port",
 			Env:         "FINFOCUS_PLUGIN_PORT",

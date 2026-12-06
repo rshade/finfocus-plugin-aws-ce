@@ -11,8 +11,8 @@ recommendations for RDS, Redshift, ElastiCache, and OpenSearch.
 
 The plugin SHALL proxy GetReservationPurchaseRecommendation for Amazon RDS,
 Amazon Redshift, Amazon ElastiCache, and Amazon OpenSearch Service using billing
-service names, payer scope, a 30-day lookback, a one-year term, and no upfront
-payment. The plugin SHALL NOT request EC2 reservation recommendations.
+service names, payer scope, a 30-day lookback, and the configured commitment
+term and payment pairs. The plugin SHALL NOT request EC2 reservation recommendations.
 
 #### Scenario: Unfiltered optimization request
 
@@ -97,3 +97,31 @@ When any selected source fails, the RPC SHALL return the remaining recommendatio
 - **WHEN** a selected source fails and the request has a page token or the remaining recommendations need more than one page
 - **THEN** the RPC fails with the mapped gRPC status of the first failure and no recommendations
 - **AND** the same request with no failed source paginates as before
+
+### Requirement: Configure commitment recommendation offers
+
+The plugin SHALL accept a comma-separated list of terms (`1y`, `3y`) and
+payment options (`NO_UPFRONT`, `PARTIAL_UPFRONT`, `ALL_UPFRONT`) at startup.
+It SHALL use `1y` and `NO_UPFRONT` as the defaults for omitted lists and reject
+invalid entries before serving. The plugin SHALL request each distinct pair for
+each selected Savings Plans type or reservation service. Each pair SHALL use
+the existing source failure, request-budget, and pagination behavior.
+
+#### Scenario: Compare multiple terms and payment options
+
+- **WHEN** the operator configures both terms and multiple payment options
+- **THEN** each selected source queries every distinct term and payment pair once before AWS pagination
+- **AND** 3-year offers report AWS's `THREE_YEARS` term and preserve the supplied amounts
+- **AND** offers from different pairs have distinct IDs even if AWS reuses a detail ID
+- **AND** alternate offer IDs stay stable when AWS omits the response term or payment fields
+- **AND** one-year no-upfront offers retain their existing IDs
+
+#### Scenario: Default configuration
+
+- **WHEN** both settings are omitted
+- **THEN** each selected commitment source starts one one-year no-upfront query
+
+#### Scenario: One offer fails
+
+- **WHEN** one combination fails and others succeed
+- **THEN** the same source isolation and partial-result pagination rules apply as for other AWS sources

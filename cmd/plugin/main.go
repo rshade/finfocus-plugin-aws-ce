@@ -57,8 +57,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Create the plugin implementation
-	plugin := pricing.NewCalculator(pricing.WithCarbonEnabled(carbonEnabled))
+	commitmentSettings, err := commitmentSettingsFromEnv()
+	if err != nil {
+		logger.Error().Err(err).Msg("Invalid commitment recommendation configuration")
+		os.Exit(1)
+	}
+
+	plugin := pricing.NewCalculator(pricing.WithCarbonEnabled(carbonEnabled), commitmentSettings)
 
 	// Cancel the server context when the process receives a shutdown signal.
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

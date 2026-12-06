@@ -55,6 +55,8 @@ type Calculator struct {
 	// spotComparison answers EC2 instance projections with a Spot quote.
 	// SpotComparisonEnv turns it on. It is off by default.
 	spotComparison bool
+	// commitmentOffers is fixed at startup and shared by the commitment sources.
+	commitmentOffers []commitmentOffer
 	// now overrides the wall clock. Nil uses time.Now.
 	now func() time.Time
 	// spotQuote, onDemandQuote, and spotRisk override the live Spot comparison.
@@ -112,6 +114,7 @@ func NewCalculator(options ...CalculatorOption) *Calculator {
 		logger:               logger,
 		maxRequestsPerMinute: maxRequestsPerMinuteFromEnv(),
 		spotComparison:       spotComparisonFromEnv(),
+		commitmentOffers:     []commitmentOffer{defaultCommitmentOffer()},
 		maxWait:              maxWaitFromEnv(),
 		batcher:              newResourceBatcher(batchWindowFromEnv()),
 	}

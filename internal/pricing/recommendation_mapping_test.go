@@ -66,7 +66,7 @@ func TestMapSavingsPlansRecommendations(t *testing.T) {
 					SavingsPlansPurchaseRecommendationDetails: []types.SavingsPlansPurchaseRecommendationDetail{
 						{AccountId: aws.String("123"), EstimatedMonthlySavingsAmount: aws.String("300"), HourlyCommitmentToPurchase: aws.String("1.5"), UpfrontCost: aws.String("0")},
 						{AccountId: aws.String("456"), EstimatedMonthlySavingsAmount: aws.String("400")}}}}}
-			recs, err := mapSavingsPlansRecommendations(pages)
+			recs, err := mapSavingsPlansRecommendations(pages, defaultCommitmentOffer())
 			require.NoError(t, err)
 			require.Len(t, recs, 2)
 			require.NoError(t, pluginsdk.ValidateRecommendation(recs[0]))
@@ -75,33 +75,55 @@ func TestMapSavingsPlansRecommendations(t *testing.T) {
 			require.Empty(t, recs[0].Resource.Region)
 			d := pages[0].SavingsPlansPurchaseRecommendation.SavingsPlansPurchaseRecommendationDetails
 			d[0], d[1] = d[1], d[0]
-			again, err := mapSavingsPlansRecommendations(pages)
+			again, err := mapSavingsPlansRecommendations(pages, defaultCommitmentOffer())
 			require.NoError(t, err)
 			require.Equal(t, recs[0].Id, again[1].Id)
 		})
 	}
 }
+func TestMapSavingsPlansOfferIdentityWithoutDetailID(t *testing.T) {
+	offer := commitmentOffer{term: types.TermInYearsThreeYears, payment: types.PaymentOptionAllUpfront}
+	plan := &types.SavingsPlansPurchaseRecommendation{
+		SavingsPlansType: types.SupportedSavingsPlansTypeComputeSp,
+		TermInYears:      offer.term,
+		PaymentOption:    offer.payment,
+		SavingsPlansPurchaseRecommendationDetails: []types.SavingsPlansPurchaseRecommendationDetail{{
+			AccountId: aws.String("123"), CurrencyCode: aws.String("USD"), EstimatedMonthlySavingsAmount: aws.String("300"),
+		}},
+	}
+	pages := []costexplorer.GetSavingsPlansPurchaseRecommendationOutput{{SavingsPlansPurchaseRecommendation: plan}}
+	withFields, err := mapSavingsPlansRecommendations(pages, offer)
+	require.NoError(t, err)
+	require.Len(t, withFields, 1)
+
+	plan.TermInYears, plan.PaymentOption = "", ""
+	withoutFields, err := mapSavingsPlansRecommendations(pages, offer)
+	require.NoError(t, err)
+	require.Len(t, withoutFields, 1)
+	require.Equal(t, withFields[0].GetId(), withoutFields[0].GetId())
+}
+
 func TestMapSavingsPlansRecommendationsEmpty(t *testing.T) {
 	pages := []costexplorer.GetSavingsPlansPurchaseRecommendationOutput{{
 		SavingsPlansPurchaseRecommendation: &types.SavingsPlansPurchaseRecommendation{},
 	}}
-	recs, err := mapSavingsPlansRecommendations(pages)
+	recs, err := mapSavingsPlansRecommendations(pages, defaultCommitmentOffer())
 	require.NoError(t, err)
 	require.Empty(t, recs)
 	pages[0].SavingsPlansPurchaseRecommendation.SavingsPlansType = types.SupportedSavingsPlansTypeComputeSp
-	recs, err = mapSavingsPlansRecommendations(pages)
+	recs, err = mapSavingsPlansRecommendations(pages, defaultCommitmentOffer())
 	require.NoError(t, err)
 	require.Empty(t, recs)
 	pages[0].SavingsPlansPurchaseRecommendation.SavingsPlansType = types.SupportedSavingsPlansTypeSagemakerSp
 	// Empty datasets have no recommendations to validate, regardless of plan type.
-	recs, err = mapSavingsPlansRecommendations(pages)
+	recs, err = mapSavingsPlansRecommendations(pages, defaultCommitmentOffer())
 	require.NoError(t, err)
 	require.Empty(t, recs)
 	pages[0].SavingsPlansPurchaseRecommendation.SavingsPlansType = ""
 	pages[0].SavingsPlansPurchaseRecommendation.SavingsPlansPurchaseRecommendationDetails = []types.SavingsPlansPurchaseRecommendationDetail{{
 		AccountId: aws.String("123"), EstimatedMonthlySavingsAmount: aws.String("1"), CurrencyCode: aws.String("USD"),
 	}}
-	_, err = mapSavingsPlansRecommendations(pages)
+	_, err = mapSavingsPlansRecommendations(pages, defaultCommitmentOffer())
 	require.Error(t, err)
 }
 func TestRecommendationMoney(t *testing.T) {
@@ -192,7 +214,7 @@ func TestMapSavingsPlansRecommendationsMetadata(t *testing.T) {
 		SavingsPlansPurchaseRecommendation: &types.SavingsPlansPurchaseRecommendation{SavingsPlansType: types.SupportedSavingsPlansTypeEc2InstanceSp, TermInYears: types.TermInYearsOneYear, PaymentOption: types.PaymentOptionNoUpfront,
 			SavingsPlansPurchaseRecommendationDetails: []types.SavingsPlansPurchaseRecommendationDetail{
 				{AccountId: aws.String("123"), RecommendationDetailId: aws.String("aws-id"), CurrencyCode: aws.String("USD"), EstimatedMonthlySavingsAmount: aws.String("300"), HourlyCommitmentToPurchase: aws.String("2.00"), UpfrontCost: aws.String("0"), SavingsPlansDetails: &types.SavingsPlansDetails{Region: aws.String("us-east-1"), InstanceFamily: aws.String("m5")}}}}}}
-	recs, err := mapSavingsPlansRecommendations(pages)
+	recs, err := mapSavingsPlansRecommendations(pages, defaultCommitmentOffer())
 	require.NoError(t, err)
 	r := recs[0]
 	require.Equal(t, "aws-cost-explorer:123:aws-id", r.Id)
@@ -204,7 +226,7 @@ func TestMapSavingsPlansRecommendationsMetadata(t *testing.T) {
 	require.Equal(t, "NO_UPFRONT", r.GetCommitment().PaymentOption)
 	require.NotNil(t, r.CreatedAt)
 	pages[0].SavingsPlansPurchaseRecommendation.SavingsPlansPurchaseRecommendationDetails[0].CurrencyCode = nil
-	_, err = mapSavingsPlansRecommendations(pages)
+	_, err = mapSavingsPlansRecommendations(pages, defaultCommitmentOffer())
 	require.Error(t, err)
 }
 func TestMapSavingsPlansRecommendationsWithoutAccount(t *testing.T) {
@@ -212,14 +234,14 @@ func TestMapSavingsPlansRecommendationsWithoutAccount(t *testing.T) {
 		SavingsPlansPurchaseRecommendation: &types.SavingsPlansPurchaseRecommendation{SavingsPlansType: types.SupportedSavingsPlansTypeComputeSp, AccountScope: types.AccountScopePayer, TermInYears: types.TermInYearsOneYear, PaymentOption: types.PaymentOptionNoUpfront,
 			SavingsPlansPurchaseRecommendationDetails: []types.SavingsPlansPurchaseRecommendationDetail{
 				{CurrencyCode: aws.String("USD"), EstimatedMonthlySavingsAmount: aws.String("300"), HourlyCommitmentToPurchase: aws.String("1.5")}}}}}
-	recs, err := mapSavingsPlansRecommendations(pages)
+	recs, err := mapSavingsPlansRecommendations(pages, defaultCommitmentOffer())
 	require.NoError(t, err)
 	require.Len(t, recs, 1)
 	require.Equal(t, "account:payer:savings-plan", recs[0].Resource.Id)
 	require.NotContains(t, recs[0].Metadata, "account_id")
 	require.NoError(t, pluginsdk.ValidateRecommendation(recs[0]))
 	pages[0].SavingsPlansPurchaseRecommendation.AccountScope = types.AccountScopeLinked
-	_, err = mapSavingsPlansRecommendations(pages)
+	_, err = mapSavingsPlansRecommendations(pages, defaultCommitmentOffer())
 	require.Error(t, err)
 }
 func TestRecommendationProjectionInvalid(t *testing.T) {
@@ -253,7 +275,7 @@ func TestMapSavingsPlansRecommendationsAcceptsEmptyResponse(t *testing.T) {
 	pages := []costexplorer.GetSavingsPlansPurchaseRecommendationOutput{{
 		SavingsPlansPurchaseRecommendation: &types.SavingsPlansPurchaseRecommendation{},
 	}}
-	recs, err := mapSavingsPlansRecommendations(pages)
+	recs, err := mapSavingsPlansRecommendations(pages, defaultCommitmentOffer())
 	require.NoError(t, err)
 	require.Empty(t, recs)
 }
@@ -267,6 +289,6 @@ func TestMapSavingsPlansRecommendationsStillRejectsUnknownTypeWithDetails(t *tes
 			}},
 		},
 	}}
-	_, err := mapSavingsPlansRecommendations(pages)
+	_, err := mapSavingsPlansRecommendations(pages, defaultCommitmentOffer())
 	require.Error(t, err)
 }
