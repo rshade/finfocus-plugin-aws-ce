@@ -3,7 +3,6 @@ module github.com/rshade/finfocus-plugin-aws-ce
 go 1.27.2
 
 require (
-	connectrpc.com/connect v1.21.1
 	connectrpc.com/connect/v2 v2.0.2
 	github.com/aws/aws-sdk-go-v2 v1.47.8
 	github.com/aws/aws-sdk-go-v2/config v1.33.16
@@ -16,7 +15,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sustainability v1.10.4
 	github.com/aws/smithy-go v1.28.8
 	github.com/rs/zerolog v1.35.1
-	github.com/rshade/finfocus-spec v0.7.12
+	github.com/rshade/finfocus-spec v0.8.0
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
@@ -24,7 +23,7 @@ require (
 )
 
 require (
-	connectrpc.com/grpchealth v1.5.0 // indirect
+	connectrpc.com/grpchealth/v2 v2.1.0 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.8 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.11 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.11 // indirect

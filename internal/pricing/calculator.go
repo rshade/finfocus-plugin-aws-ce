@@ -76,11 +76,7 @@ var (
 // PluginName is the plugin's install name. Use it wherever the plugin states its name.
 const PluginName = "aws-ce"
 
-const (
-	// specVersion must keep the leading v. pluginsdk.ValidateSpecVersion rejects "0.7.0".
-	specVersion   = "v0.7.12"
-	supportedRPCs = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost"
-)
+const supportedRPCs = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost"
 
 // CalculatorOption configures a calculator before requests are served.
 type CalculatorOption func(*Calculator)
@@ -142,7 +138,7 @@ func (c *Calculator) GetPluginInfo(ctx context.Context, _ *pbc.GetPluginInfoRequ
 	response := &pbc.GetPluginInfoResponse{
 		Name:        PluginName,
 		Version:     version.Version,
-		SpecVersion: specVersion,
+		SpecVersion: pluginsdk.SpecVersion,
 		Providers:   []string{"aws"},
 		Metadata: map[string]string{
 			"supported_rpcs": supportedRPCs,

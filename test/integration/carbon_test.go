@@ -1,10 +1,8 @@
 package integration
 
 import (
-	"connectrpc.com/connect"
 	"context"
 	"encoding/json"
-	pbcconnect "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1/pbcconnect"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,10 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/rshade/finfocus-plugin-aws-ce/internal/pricing"
 	"github.com/rshade/finfocus-plugin-aws-ce/internal/testutil"
 	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
+	"github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1/pbcconnect"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -82,16 +83,21 @@ func TestCarbonConnectOfficialJSON(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "fixture-key")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "fixture-secret")
 	t.Setenv("AWS_SESSION_TOKEN", "")
+	connectServer := connect.NewServer()
 	handler := pluginsdk.NewConnectHandler(pluginsdk.NewServer(pricing.NewCalculator(pricing.WithCarbonEnabled(true))))
-	_, httpHandler := pbcconnect.NewCostSourceServiceHandler(handler)
-	server := httptest.NewServer(httpHandler)
+	pbcconnect.RegisterCostSourceServiceHandler(connectServer, handler)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, connectServer)
+	server := httptest.NewServer(mux)
 	defer server.Close()
-	client := pbcconnect.NewCostSourceServiceClient(server.Client(), server.URL)
-	response, err := client.GetCarbonEmissions(context.Background(), connect.NewRequest(historicalQuery()))
+
+	transport := connecthttp.NewTransport(server.Client(), server.URL)
+	client := pbcconnect.NewCostSourceServiceClient(connect.NewClient(transport))
+	response, err := client.GetCarbonEmissions(context.Background(), historicalQuery())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(response.Msg.Records) != 1 || response.Msg.Records[0].GetValue() != 1250000 {
+	if len(response.Records) != 1 || response.Records[0].GetValue() != 1250000 {
 		t.Fatalf("response: %v", response)
 	}
 }

@@ -133,7 +133,7 @@ make test-integration
 
 - `docs/permissions.md` is the single source for IAM actions, role assumption, account settings, and network access. Update it, the README summary table, and the policy in `docs/deployment.md` whenever a feature calls a new AWS operation.
 - `docs/recommendations.md` holds `GetRecommendations` behavior. `docs/configuration.md` is the authoritative environment variable table. `internal/pricing/settings.go` must match it.
-- `manifest.json` and `manifest.yaml` are Release Please extra files and must stay in sync. Only `version` is read at runtime, by the Makefile. `specVersion` and `capabilities` use the SDK registry names, such as `actual_costs`. The reported spec version comes from `specVersion` in `internal/pricing/calculator.go`.
+- `manifest.json` and `manifest.yaml` are Release Please extra files and must stay in sync. Only `version` is read at runtime, by the Makefile. `specVersion` and `capabilities` use the SDK registry names, such as `actual_costs`. The reported spec version comes from `pluginsdk.SpecVersion`.
 - Don't name private environments, such as a Pulumi ESC environment, in committed docs.
 
 ## Dependencies
