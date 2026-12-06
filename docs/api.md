@@ -2,7 +2,7 @@
 
 The AWS Cost Explorer plugin serves the `finfocus.v1.CostSourceService` gRPC
 interface on a local TCP port. It identifies itself as `aws-ce`, reports spec
-version `v0.7.12`, and advertises actual costs, forecasts, budgets, recommendations, and batch costs. This
+version `v0.8.0`, and advertises actual costs, forecasts, budgets, recommendations, and batch costs. This
 reference describes the current source checkout. See [deployment](deployment.md) to install and run it,
 and [configuration](configuration.md) for settings and credentials.
 
@@ -27,7 +27,7 @@ request and returns discovery metadata without contacting AWS.
 | --- | --- | --- |
 | `name` | string | `aws-ce` |
 | `version` | string | Build version. Release builds inject the release version |
-| `spec_version` | string | `v0.7.12` |
+| `spec_version` | string | `v0.8.0` |
 | `providers` | repeated string | `aws` |
 | `capabilities` | repeated `PluginCapability` | Actual costs, projected costs, budgets, recommendations, and batch costs |
 | `metadata` | map of strings | `supported_rpcs` lists `GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost` |
