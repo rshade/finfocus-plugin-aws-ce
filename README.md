@@ -1,5 +1,8 @@
 # FinFocus AWS Cost Explorer plugin
 
+![FinFocus](assets/finfocus-logo-horizontal-light.svg#gh-light-mode-only)
+![FinFocus](assets/finfocus-logo-horizontal-dark.svg#gh-dark-mode-only)
+
 `finfocus-plugin-aws-ce` (plugin name `aws-ce`) retrieves **actual AWS costs** from
 AWS Cost Explorer for [FinFocus](https://github.com/rshade/finfocus). It
 implements the `finfocus-spec` v0.8.0 protocol over gRPC.
