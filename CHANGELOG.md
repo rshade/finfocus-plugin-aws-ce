@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.4](https://github.com/rshade/finfocus-plugin-aws-ce/compare/v0.1.3...v0.1.4) (2026-12-07)
+
+
+### Features
+
+* **recommendations:** configure commitment terms and payment options ([#124](https://github.com/rshade/finfocus-plugin-aws-ce/issues/124)) ([14f6cdf](https://github.com/rshade/finfocus-plugin-aws-ce/commit/14f6cdf3155235f73759292f73876e69c3e1d61d))
+
+
+### Bug Fixes
+
+* **deps:** update module connectrpc.com/connect to v2 ([#94](https://github.com/rshade/finfocus-plugin-aws-ce/issues/94)) ([48ffd82](https://github.com/rshade/finfocus-plugin-aws-ce/commit/48ffd820db44ed1799497dda7786b75d628c974a))
+
+
+### Documentation
+
+* add the FinFocus logo to the README ([#125](https://github.com/rshade/finfocus-plugin-aws-ce/issues/125)) ([bf19567](https://github.com/rshade/finfocus-plugin-aws-ce/commit/bf1956762caf8f716153e7ea492a5926c4324174))
+* link the FinFocus docs at finfocus.dev ([#111](https://github.com/rshade/finfocus-plugin-aws-ce/issues/111)) ([2f8f65d](https://github.com/rshade/finfocus-plugin-aws-ce/commit/2f8f65dde8c248d5b034a543e68c109e5b231d3d))
+
 ## [0.1.3](https://github.com/rshade/finfocus-plugin-aws-ce/compare/v0.1.2...v0.1.3) (2026-11-09)
 
 
