@@ -41,6 +41,8 @@ FINFOCUS_CORS_ALLOW_CREDENTIALS
 FINFOCUS_CORS_ALLOWED_HEADERS
 FINFOCUS_AWS_ACCOUNT_ID
 FINFOCUS_AWS_CARBON_ENABLED
+FINFOCUS_AWS_CE_COMMITMENT_TERMS
+FINFOCUS_AWS_CE_COMMITMENT_PAYMENT_OPTIONS
 `
 
 // webConfigFromEnv reads the health, Connect, and CORS settings.
@@ -125,3 +127,15 @@ func batchSetting(name string, fallback, maximum int) (int, error) {
 
 // carbonSettingsFromEnv validates the opt-in before constructing any AWS client.
 func carbonSettingsFromEnv() (bool, error) { return envBool(pricing.CarbonEnabledEnv, false) }
+
+func commitmentSettingsFromEnv() (pricing.CalculatorOption, error) {
+	terms, err := commaList(pricing.CommitmentTermsEnv)
+	if err != nil {
+		return nil, err
+	}
+	payments, err := commaList(pricing.CommitmentPaymentOptionsEnv)
+	if err != nil {
+		return nil, err
+	}
+	return pricing.ConfigureCommitmentRecommendations(terms, payments)
+}
