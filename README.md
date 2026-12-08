@@ -10,7 +10,7 @@ implements the `finfocus-spec` v0.8.0 protocol over gRPC.
 This plugin integrates [AWS Cost Explorer](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/)
 ([documentation](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html))
 and is a plugin for [FinFocus](https://github.com/rshade/finfocus), the Pulumi
-cost CLI. See the [FinFocus docs](https://finfocus.dev/docs/).
+cost CLI. See the [FinFocus docs page for this plugin](https://finfocus.dev/docs/plugins/aws-ce/).
 
 ## What it does
 
