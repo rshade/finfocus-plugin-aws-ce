@@ -4,12 +4,12 @@
 ![FinFocus](assets/finfocus-logo-horizontal-dark.svg#gh-dark-mode-only)
 
 `finfocus-plugin-aws-ce` (plugin name `aws-ce`) retrieves **actual AWS costs** from
-AWS Cost Explorer for [FinFocus](https://github.com/rshade/finfocus). It
+AWS Cost Explorer for [FinFocus](https://finfocus.dev/). It
 implements the `finfocus-spec` v0.8.0 protocol over gRPC.
 
 This plugin integrates [AWS Cost Explorer](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/)
 ([documentation](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html))
-and is a plugin for [FinFocus](https://github.com/rshade/finfocus), the Pulumi
+and is a plugin for [FinFocus](https://finfocus.dev/), the Pulumi
 cost CLI. See the [FinFocus docs page for this plugin](https://finfocus.dev/docs/plugins/aws-ce/).
 
 ## What it does
