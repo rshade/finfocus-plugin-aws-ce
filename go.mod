@@ -15,7 +15,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sustainability v1.10.9
 	github.com/aws/smithy-go v1.29.0
 	github.com/rs/zerolog v1.35.1
-	github.com/rshade/finfocus-plugin-aws-public v0.3.3-0.20261209015547-0b8470b0dc2e
+	github.com/rshade/finfocus-plugin-aws-public v0.3.3-0.20261209033202-f714ca8415ef
 	github.com/rshade/finfocus-spec v0.8.0
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/grpc v1.85.0
