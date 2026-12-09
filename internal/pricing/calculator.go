@@ -563,6 +563,9 @@ func (c *Calculator) planCostQuery(logger zerolog.Logger, req *pbc.GetActualCost
 		return costQueryPlan{}, statusWithDetail(codes.InvalidArgument, "malformed ARN without a usable EC2 instance id", pbc.ErrorCode_ERROR_CODE_INVALID_RESOURCE)
 	}
 	if parsed.Service == "ec2" {
+		if volumeID, ok := ebsVolumeID(parsed.Resource); ok {
+			return ebsVolumePlan(volumeID, parsed.AccountID), nil
+		}
 		instanceID, ok := ec2InstanceID(parsed.Resource)
 		if !ok {
 			return costQueryPlan{}, statusWithDetail(
@@ -605,6 +608,31 @@ func ec2ResourcePlan(instanceID, accountID string) costQueryPlan {
 		cacheID:       instanceID,
 		serviceName:   service,
 	}
+}
+
+// ebsVolumeServiceName is the Cost Explorer SERVICE that bills EBS volumes,
+// keyed by the bare vol- id (checked against a live account, 2026-12-09).
+const ebsVolumeServiceName = "EC2 - Other"
+
+var ebsVolumeIDPattern = regexp.MustCompile(`^vol-[0-9a-f]{8,17}$`)
+
+func ebsVolumePlan(volumeID, accountID string) costQueryPlan {
+	return costQueryPlan{
+		resourceLevel: true,
+		resourceID:    volumeID,
+		resourceIDs:   []string{volumeID},
+		accountID:     accountID,
+		cacheID:       volumeID,
+		serviceName:   ebsVolumeServiceName,
+	}
+}
+
+func ebsVolumeID(resource string) (string, bool) {
+	id, found := strings.CutPrefix(resource, "volume/")
+	if found && ebsVolumeIDPattern.MatchString(id) {
+		return id, true
+	}
+	return "", false
 }
 
 func ec2InstanceID(resource string) (string, bool) {
