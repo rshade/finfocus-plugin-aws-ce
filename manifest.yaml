@@ -26,6 +26,7 @@ specification:
     - budgets
     - recommendations
     - batch_cost
+    - resolve_resource_types
   servicedefinition: null
   observabilitysupport: null
 security: null

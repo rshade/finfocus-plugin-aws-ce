@@ -12,7 +12,7 @@ const (
 	pluginInfoName        = "aws-ce"
 	pluginInfoVersion     = "0.1.0"
 	pluginInfoSpecVersion = "v0.8.0"
-	pluginInfoRPCs        = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost"
+	pluginInfoRPCs        = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes"
 )
 
 func TestGetPluginInfo(t *testing.T) {
@@ -49,8 +49,8 @@ func TestGetPluginInfo_GRPC(t *testing.T) {
 	if !hasCapability(caps, pbc.PluginCapability_PLUGIN_CAPABILITY_PROJECTED_COSTS) {
 		t.Fatalf("capabilities %v do not contain PROJECTED_COSTS", caps)
 	}
-	if len(caps) != 5 || !hasCapability(caps, pbc.PluginCapability_PLUGIN_CAPABILITY_BUDGETS) || !hasCapability(caps, pbc.PluginCapability_PLUGIN_CAPABILITY_RECOMMENDATIONS) || !hasCapability(caps, pbc.PluginCapability_PLUGIN_CAPABILITY_BATCH_COST) {
-		t.Fatalf("capabilities = %v, want actual, projected, budgets, recommendations, and batch costs", caps)
+	if len(caps) != 6 || !hasCapability(caps, pbc.PluginCapability_PLUGIN_CAPABILITY_BUDGETS) || !hasCapability(caps, pbc.PluginCapability_PLUGIN_CAPABILITY_RECOMMENDATIONS) || !hasCapability(caps, pbc.PluginCapability_PLUGIN_CAPABILITY_BATCH_COST) || !hasCapability(caps, pbc.PluginCapability_PLUGIN_CAPABILITY_RESOLVE_RESOURCE_TYPES) {
+		t.Fatalf("capabilities = %v, want actual, projected, budgets, recommendations, batch costs, and type resolution", caps)
 	}
 	if got := resp.GetMetadata()["supported_rpcs"]; got != pluginInfoRPCs {
 		t.Fatalf("supported_rpcs = %q, want %q", got, pluginInfoRPCs)
@@ -79,8 +79,8 @@ func assertPluginInfo(t *testing.T, resp *pbc.GetPluginInfoResponse) {
 		t.Fatalf("providers = %v, want [aws]", providers)
 	}
 	caps := resp.GetCapabilities()
-	if len(caps) != 5 || caps[2] != pbc.PluginCapability_PLUGIN_CAPABILITY_BUDGETS || caps[3] != pbc.PluginCapability_PLUGIN_CAPABILITY_RECOMMENDATIONS || caps[4] != pbc.PluginCapability_PLUGIN_CAPABILITY_BATCH_COST {
-		t.Fatalf("capabilities = %v, want actual, projected, budgets, recommendations, and batch costs", caps)
+	if len(caps) != 6 || caps[2] != pbc.PluginCapability_PLUGIN_CAPABILITY_BUDGETS || caps[3] != pbc.PluginCapability_PLUGIN_CAPABILITY_RECOMMENDATIONS || caps[4] != pbc.PluginCapability_PLUGIN_CAPABILITY_BATCH_COST || caps[5] != pbc.PluginCapability_PLUGIN_CAPABILITY_RESOLVE_RESOURCE_TYPES {
+		t.Fatalf("capabilities = %v, want actual, projected, budgets, recommendations, batch costs, and type resolution", caps)
 	}
 	meta := resp.GetMetadata()
 	if len(meta) != 1 {
