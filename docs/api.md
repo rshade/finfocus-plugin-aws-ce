@@ -29,8 +29,8 @@ request and returns discovery metadata without contacting AWS.
 | `version` | string | Build version. Release builds inject the release version |
 | `spec_version` | string | `v0.8.0` |
 | `providers` | repeated string | `aws` |
-| `capabilities` | repeated `PluginCapability` | Actual costs, projected costs, budgets, recommendations, and batch costs |
-| `metadata` | map of strings | `supported_rpcs` lists `GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost` |
+| `capabilities` | repeated `PluginCapability` | Actual costs, projected costs, budgets, recommendations, batch costs, and resource type resolution |
+| `metadata` | map of strings | `supported_rpcs` lists `GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes` |
 | `settings` | repeated `PluginSetting` | Plugin settings, environment names, types, and applicable defaults |
 
 The [pinned SDK revision](../go.mod) can differ from the reported protocol
@@ -501,8 +501,12 @@ with a protocol error code. Don't assume every failure includes that detail.
 Recommendation dismissal and history aren't supported. Direct `DryRun`
 returns `InvalidArgument` for forecasts. The SDK returns `Unimplemented` for
 operations this plugin doesn't implement.
-`ResolveResourceTypes` has no configured mapping registry. Use `Supports` to
-check the plugin's accepted inputs. Cost parsing isn't registered.
+`ResolveResourceTypes` translates Terraform resource types into Pulumi type
+tokens from the aws-public plugin's shared table
+(`github.com/rshade/finfocus-plugin-aws-public/pkg/typeregistry`), so both
+plugins answer FinFocus Core the same way. Unknown types are left out of the
+response. Use `Supports` to check the plugin's accepted inputs. Cost parsing
+isn't registered.
 
 Missing data is an error, not a successful zero-cost response. Resource queries need
 resource-level opt-in. Allow for billing-data delay when choosing dates, and see

@@ -21,6 +21,7 @@ cost CLI. See the [FinFocus docs page for this plugin](https://finfocus.dev/docs
 | Budgets | Reads AWS Budgets and reports spend and health status |
 | Recommendations | EC2 rightsizing, Savings Plans, reservation purchases, and cost anomalies that AWS already holds |
 | Batch costs | Fans one request out over many resources and shares Cost Explorer queries between them |
+| Type resolution | Translates Terraform resource types, including those in Pulumi HCL previews, into Pulumi types from the same table as aws-public |
 | Spot comparison | Opt-in. Quotes the Spot price for an EC2 instance, with an on-demand rate and interruption score, and recommends moving target instances to Spot |
 | Historical carbon | Opt-in. Monthly AWS emissions estimates by account, region, and service, with model provenance |
 

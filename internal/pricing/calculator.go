@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/rshade/finfocus-plugin-aws-ce/internal/client"
 	"github.com/rshade/finfocus-plugin-aws-ce/internal/version"
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/typeregistry"
 	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 	"google.golang.org/grpc/codes"
@@ -48,6 +49,9 @@ type Calculator struct {
 	pacer     *client.Pacer
 	// batcher joins resource cost lookups that arrive together. Nil queries each alone.
 	batcher *resourceBatcher
+	// typeRegistry is aws-public's Terraform-to-Pulumi table, shared so both
+	// plugins resolve a type the same way.
+	typeRegistry *pluginsdk.TypeRegistry
 	// budgets overrides the AWS Budgets client. Nil builds one on demand.
 	budgets budgetLister
 	// accountID overrides STS when FINFOCUS_AWS_ACCOUNT_ID is empty.
@@ -78,7 +82,7 @@ var (
 // PluginName is the plugin's install name. Use it wherever the plugin states its name.
 const PluginName = "aws-ce"
 
-const supportedRPCs = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost"
+const supportedRPCs = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes"
 
 // CalculatorOption configures a calculator before requests are served.
 type CalculatorOption func(*Calculator)
@@ -117,6 +121,7 @@ func NewCalculator(options ...CalculatorOption) *Calculator {
 		commitmentOffers:     []commitmentOffer{defaultCommitmentOffer()},
 		maxWait:              maxWaitFromEnv(),
 		batcher:              newResourceBatcher(batchWindowFromEnv()),
+		typeRegistry:         typeregistry.New(),
 	}
 	for _, option := range options {
 		option(calc)
@@ -152,6 +157,7 @@ func (c *Calculator) GetPluginInfo(ctx context.Context, _ *pbc.GetPluginInfoRequ
 			pbc.PluginCapability_PLUGIN_CAPABILITY_BUDGETS,
 			pbc.PluginCapability_PLUGIN_CAPABILITY_RECOMMENDATIONS,
 			pbc.PluginCapability_PLUGIN_CAPABILITY_BATCH_COST,
+			pbc.PluginCapability_PLUGIN_CAPABILITY_RESOLVE_RESOURCE_TYPES,
 		},
 		Settings: pluginSettings(),
 	}
