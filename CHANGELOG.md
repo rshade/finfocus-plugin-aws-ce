@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.5](https://github.com/rshade/finfocus-plugin-aws-ce/compare/v0.1.4...v0.1.5) (2026-12-09)
+
+
+### Features
+
+* **pricing:** resolve Terraform types from aws-public's shared table ([#131](https://github.com/rshade/finfocus-plugin-aws-ce/issues/131)) ([7b9c41c](https://github.com/rshade/finfocus-plugin-aws-ce/commit/7b9c41c445c99d41620e11bc6daa7c0faa71a3fc))
+
+
+### Bug Fixes
+
+* **deps:** update go dependencies ([#127](https://github.com/rshade/finfocus-plugin-aws-ce/issues/127)) ([2ae05e9](https://github.com/rshade/finfocus-plugin-aws-ce/commit/2ae05e9b7ad6a0ebc041b26b5f5e69bdcf220673))
+
+
+### Documentation
+
+* **readme:** link FinFocus to finfocus.dev ([#130](https://github.com/rshade/finfocus-plugin-aws-ce/issues/130)) ([826b60c](https://github.com/rshade/finfocus-plugin-aws-ce/commit/826b60c9e74891a626dcf40070e8715094ac9ca3))
+* **readme:** link the finfocus.dev docs page ([#128](https://github.com/rshade/finfocus-plugin-aws-ce/issues/128)) ([1cd380a](https://github.com/rshade/finfocus-plugin-aws-ce/commit/1cd380af33b23e62ff6e6c04825cbd6273deb8ec))
+
 ## [0.1.4](https://github.com/rshade/finfocus-plugin-aws-ce/compare/v0.1.3...v0.1.4) (2026-12-07)
 
 
