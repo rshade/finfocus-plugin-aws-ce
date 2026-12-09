@@ -1,6 +1,6 @@
 metadata:
   name: aws-ce
-  version: 0.1.4
+  version: 0.1.5
   description: >-
     FinFocus plugin that reads actual costs, forecasts, budgets, and
     optimization recommendations from AWS Cost Explorer
