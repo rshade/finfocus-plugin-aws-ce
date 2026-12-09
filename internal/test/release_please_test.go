@@ -96,7 +96,7 @@ func TestPluginManifests(t *testing.T) {
 		require.Equal(t, releaseVersions["."], metadata["version"], name)
 		spec, ok := manifest["specification"].(map[string]any)
 		require.True(t, ok)
-		require.Equal(t, []any{"actual_costs", "projected_costs", "budgets", "recommendations", "batch_cost"}, spec["capabilities"])
+		require.Equal(t, []any{"actual_costs", "projected_costs", "budgets", "recommendations", "batch_cost", "resolve_resource_types"}, spec["capabilities"])
 		for _, capability := range spec["capabilities"].([]any) {
 			require.True(t, registry.IsValidPluginCapability(capability.(string)), "%s: %v", name, capability)
 		}

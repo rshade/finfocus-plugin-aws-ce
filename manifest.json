@@ -24,7 +24,8 @@
       "projected_costs",
       "budgets",
       "recommendations",
-      "batch_cost"
+      "batch_cost",
+      "resolve_resource_types"
     ]
   }
 }
