@@ -387,8 +387,9 @@ func recommendationStrictMatch(r *pbc.Recommendation, f *pbc.RecommendationFilte
 		// A Pulumi target names its instance exactly through pulumi:cloudId. Its
 		// tags are Pulumi properties and its region is a code, while Cost Explorer
 		// reports AWS tags and a region display name, so only the id can match.
-		if cloudID := recommendationTargetCloudID(t); cloudID != "" && t.GetArn() == "" {
-			if cloudID == resource.GetId() {
+		// Spot results keep the target's URN as their id and match below instead.
+		if cloudID := recommendationTargetCloudID(t); cloudID != "" && t.GetArn() == "" && cloudID == resource.GetId() {
+			if t.GetSku() == "" || t.GetSku() == resource.GetSku() {
 				return true
 			}
 			continue

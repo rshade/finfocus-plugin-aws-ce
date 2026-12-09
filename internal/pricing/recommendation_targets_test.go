@@ -5,6 +5,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/rs/zerolog"
+	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 	"github.com/stretchr/testify/require"
 )
@@ -44,4 +45,28 @@ func TestRecommendationMatchesPulumiStackTarget(t *testing.T) {
 		Tags:         map[string]string{"pulumi:cloudId": "i-456"},
 	}
 	require.False(t, recommendationStrictMatch(recs[0], nil, []*pbc.ResourceDescriptor{other}))
+}
+
+func TestSpotRecommendationMatchesPulumiTargetWithCloudID(t *testing.T) {
+	target := spotRecommendationTarget(t, "us-east-1a")
+	target.Id = "urn:pulumi:dev::demo::aws:ec2/instance:Instance::web"
+	target.Tags = map[string]string{"pulumi:cloudId": "i-0abc"}
+	query, err := parseSpotQuery(target)
+	require.NoError(t, err)
+	rec, err := buildSpotRecommendation(target, query, spotQuote{hourly: 0.03, onDemand: 0.10, hasOnDemand: true}, pluginsdk.HoursProd)
+	require.NoError(t, err)
+	require.True(t, recommendationStrictMatch(rec, nil, []*pbc.ResourceDescriptor{target}))
+}
+
+func TestRecommendationCloudIDMatchKeepsSKUConstraint(t *testing.T) {
+	recs := mapRightsizingRecommendations(zerolog.Nop(), rightsizingFixture())
+	require.Len(t, recs, 1)
+	target := &pbc.ResourceDescriptor{
+		Id:           "urn:pulumi:dev::demo::aws:ec2/instance:Instance::web",
+		Provider:     "aws",
+		ResourceType: "aws:ec2/instance:Instance",
+		Sku:          "m5.xlarge",
+		Tags:         map[string]string{"pulumi:cloudId": "i-123"},
+	}
+	require.False(t, recommendationStrictMatch(recs[0], nil, []*pbc.ResourceDescriptor{target}))
 }
