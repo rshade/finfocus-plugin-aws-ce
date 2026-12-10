@@ -381,7 +381,20 @@ func recommendationStrictMatch(r *pbc.Recommendation, f *pbc.RecommendationFilte
 	}
 	resource := r.GetResource()
 	for _, t := range targets {
-		if t.GetProvider() != resource.GetProvider() || canonicalRecommendationType(t.GetResourceType()) != resource.GetResourceType() || t.GetSku() != "" && t.GetSku() != resource.GetSku() || t.GetRegion() != "" && t.GetRegion() != resource.GetRegion() || t.GetId() != "" && t.GetId() != resource.GetId() || !recommendationTagsMatch(resource.GetTags(), t.GetTags()) {
+		if t.GetProvider() != resource.GetProvider() || canonicalRecommendationType(t.GetResourceType()) != resource.GetResourceType() {
+			continue
+		}
+		// A Pulumi target names its instance exactly through pulumi:cloudId. Its
+		// tags are Pulumi properties and its region is a code, while Cost Explorer
+		// reports AWS tags and a region display name, so only the id can match.
+		// Spot results keep the target's URN as their id and match below instead.
+		if cloudID := recommendationTargetCloudID(t); cloudID != "" && t.GetArn() == "" && cloudID == resource.GetId() {
+			if t.GetSku() == "" || t.GetSku() == resource.GetSku() {
+				return true
+			}
+			continue
+		}
+		if t.GetSku() != "" && t.GetSku() != resource.GetSku() || t.GetRegion() != "" && t.GetRegion() != resource.GetRegion() || t.GetId() != "" && t.GetId() != resource.GetId() || !recommendationTagsMatch(resource.GetTags(), t.GetTags()) {
 			continue
 		}
 		if t.GetArn() != "" {
@@ -394,6 +407,32 @@ func recommendationStrictMatch(r *pbc.Recommendation, f *pbc.RecommendationFilte
 		return true
 	}
 	return false
+}
+
+// pulumiUnknownValue is the placeholder a Pulumi preview writes for an output
+// it can't know yet, such as the id of a resource it will update.
+const pulumiUnknownValue = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+
+// recommendationTargetCloudID reads the cloud id of a Pulumi target from the
+// same property keys the host uses to correlate resources.
+func recommendationTargetCloudID(t *pbc.ResourceDescriptor) string {
+	if !strings.HasPrefix(t.GetId(), pulumiURNPrefix) {
+		return ""
+	}
+	tags := t.GetTags()
+	for _, key := range []string{"pulumi:cloudId", "id"} {
+		if v := tags[key]; v != "" && v != pulumiUnknownValue {
+			return v
+		}
+	}
+	for _, key := range []string{"pulumi:arn", "arn"} {
+		if parts := strings.SplitN(tags[key], ":", 6); len(parts) == 6 {
+			if id, ok := ec2InstanceID(parts[5]); ok {
+				return id
+			}
+		}
+	}
+	return ""
 }
 func recommendationFailure(err error) error {
 	switch {

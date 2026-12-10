@@ -32,7 +32,9 @@ AWS SDK default chain. Temporary credentials need all three AWS key, secret
 and session-token variables. See [AWS credentials](CREDENTIALS.md) for exact
 host-supplied keys and [AWS permissions](permissions.md) for the IAM policy. Enable Cost Explorer and its
 resource-level opt-in before querying an EC2 instance or another resource ARN.
-The plugin hasn't verified non-EC2 resource ids. Those queries cover the last 14 days.
+An EBS volume ARN is priced by its `vol-` id under the Cost Explorer service
+`EC2 - Other`. The plugin hasn't verified other resource ids. Resource queries
+cover the last 14 days.
 
 ## Run the plugin
 
