@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -373,12 +374,20 @@ func ceRequestCounts(t *testing.T, buf *bytes.Buffer) []int {
 func TestGetActualCost_OverBudgetQueuesAndCompletes(t *testing.T) {
 	api := pagingCostAPI(1, false)
 	calc, _ := cachedCalc(t, api)
-	var waits []time.Duration
+	var (
+		waitsMu sync.Mutex
+		waits   []time.Duration
+	)
 	calc.maxRequestsPerMinute = 3
 	calc.pacerOnce.Do(func() {
 		calc.pacer = client.NewPacer(client.PacerConfig{
 			PerMinute: 3, MaxWait: 2 * time.Minute,
-			Sleep: func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil },
+			Sleep: func(_ context.Context, d time.Duration) error {
+				waitsMu.Lock()
+				defer waitsMu.Unlock()
+				waits = append(waits, d)
+				return nil
+			},
 		})
 	})
 	start, end := closedHistoryWindow()
