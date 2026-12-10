@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.6](https://github.com/rshade/finfocus-plugin-aws-ce/compare/v0.1.5...v0.1.6) (2026-12-10)
+
+
+### Bug Fixes
+
+* price EBS volumes and match recommendations to Pulumi targets ([#132](https://github.com/rshade/finfocus-plugin-aws-ce/issues/132)) ([befdc7c](https://github.com/rshade/finfocus-plugin-aws-ce/commit/befdc7c30d1390cadf0a796ac7dbe1f3b618cbbd))
+
 ## [0.1.5](https://github.com/rshade/finfocus-plugin-aws-ce/compare/v0.1.4...v0.1.5) (2026-12-09)
 
 
