@@ -55,10 +55,10 @@ remain one result per group for the whole period.
 
 ### Requirement: Name the commitment a row is billed under
 
-A result grouped under exactly one reservation or Savings Plan SHALL carry that
-commitment's id in its FOCUS record `contract_applied` object, including usage
-rows, without requiring `billing_account_id`. A result grouped under both SHALL
-name neither.
+A result grouped under a reservation or Savings Plan SHALL carry every such
+commitment id in its FOCUS record `contract_applied` object, including usage
+rows. Without `billing_account_id` the record SHALL use the account of the
+resource's ARN, and a row with no real account SHALL have no FOCUS record.
 
 #### Scenario: Savings Plan usage row without a billing account
 

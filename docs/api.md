@@ -271,16 +271,17 @@ include:
 | `group_key` | Cost Explorer group identity |
 | `currency` | Currency from AWS |
 
-A row grouped under exactly one reservation or Savings Plan also carries that
+A row grouped under a reservation or Savings Plan also carries that
 commitment's id in `contract_applied`, as a FOCUS 1.4 `ContractAppliedObject`
-whose `ContractId` and `ContractCommitmentId` are the id and whose
+whose `ContractId` and `ContractCommitmentId` are the id. With one commitment,
 `ContractCommitmentAppliedCost` is the row amount. The id is the reservation or
 Savings Plan ARN that Cost Explorer reports, so it matches the id
 `GetContractCommitments` returns for a Savings Plan. This holds for usage rows
 too, which keep `commitment_discount_id` unset. A row grouped under both a
-reservation and a Savings Plan can't split its amount and names neither. When the
-caller sends no `billing_account_id`, such a record uses `unknown` as its billing
-account, because the plugin doesn't invent one.
+reservation and a Savings Plan can't split its amount, so it lists both ids with
+no applied cost. When the caller sends no `billing_account_id`, a row that names a
+commitment takes the account from the resource's own ARN. A row with neither has
+no FOCUS record, because the plugin never invents an account.
 
 There is no response-level metadata map. A FOCUS translation failure returns an
 error instead of an incomplete successful record.

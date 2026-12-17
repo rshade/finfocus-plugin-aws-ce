@@ -1,6 +1,7 @@
 package pricing
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -264,12 +265,8 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 			"",
 		)
 	}
-	if appliedID := appliedCommitmentID(ri, sp); appliedID != "" {
-		applied, err := pluginsdk.FormatContractApplied([]pluginsdk.ContractAppliedElement{{
-			ContractID:   appliedID,
-			CommitmentID: appliedID,
-			AppliedCost:  &entry.Amount,
-		}})
+	if ids := appliedCommitmentIDs(ri, sp); len(ids) > 0 {
+		applied, err := contractAppliedFor(ids, entry.Amount)
 		if err != nil {
 			return nil, fmt.Errorf("formatting contract applied: %w", err)
 		}
@@ -296,16 +293,37 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 	return record, nil
 }
 
-// appliedCommitmentID is the commitment a row is billed under, for contract_applied.
-// A row grouped under both a reservation and a Savings Plan cannot say how its
-// amount splits between them, so it names neither.
-func appliedCommitmentID(reservation, savingsPlan string) string {
-	switch {
-	case reservation != "" && savingsPlan == "":
-		return reservation
-	case savingsPlan != "" && reservation == "":
-		return savingsPlan
-	default:
-		return ""
+// appliedCommitmentIDs lists the commitments a row is billed under, for contract_applied.
+func appliedCommitmentIDs(reservation, savingsPlan string) []string {
+	var ids []string
+	if reservation != "" {
+		ids = append(ids, reservation)
 	}
+	if savingsPlan != "" {
+		ids = append(ids, savingsPlan)
+	}
+	return ids
+}
+
+// contractAppliedFor writes the FOCUS 1.4 ContractAppliedObject. One commitment
+// takes the whole row amount as its applied cost. A row under several cannot
+// say how its amount splits, so each element names only its commitment.
+func contractAppliedFor(ids []string, amount float64) (string, error) {
+	if len(ids) == 1 {
+		return pluginsdk.FormatContractApplied([]pluginsdk.ContractAppliedElement{{
+			ContractID: ids[0], CommitmentID: ids[0], AppliedCost: &amount,
+		}})
+	}
+	type element struct {
+		ContractID           string `json:"ContractId"`
+		ContractCommitmentID string `json:"ContractCommitmentId"`
+	}
+	document := struct {
+		Elements []element `json:"Elements"`
+	}{}
+	for _, id := range ids {
+		document.Elements = append(document.Elements, element{ContractID: id, ContractCommitmentID: id})
+	}
+	raw, err := json.Marshal(document)
+	return string(raw), err
 }

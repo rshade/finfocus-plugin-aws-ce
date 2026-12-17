@@ -439,7 +439,7 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 	if !perRequest && c.cache != nil {
 		if entry, ok := c.cache.getEntry(cacheKey); ok {
 			logger.Info().Int("ce_requests", 0).Msg("Cache hit for cost query")
-			return c.buildResponse(entry.Results, entry.ExpiresAt, req.GetBillingAccountId(), plan.resourceLevel)
+			return c.buildResponse(entry.Results, entry.ExpiresAt, req.GetBillingAccountId(), plan.accountID, plan.resourceLevel)
 		}
 	}
 
@@ -501,7 +501,7 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 
 	logger.Info().Int("ce_requests", pages).Int("results_count", len(costs)).Msg("Retrieved costs from AWS")
 
-	return c.buildResponse(costs, expires, req.GetBillingAccountId(), plan.resourceLevel)
+	return c.buildResponse(costs, expires, req.GetBillingAccountId(), plan.accountID, plan.resourceLevel)
 }
 
 // fetchResourceRows queries resource-level costs. Lookups for the same account,
@@ -724,7 +724,7 @@ func statusWithDetail(code codes.Code, msg string, errorCode pbc.ErrorCode) erro
 	return detailed.Err()
 }
 
-func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billingAccountID string, resourceLevel bool) (*pbc.GetActualCostResponse, error) {
+func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billingAccountID, resourceAccountID string, resourceLevel bool) (*pbc.GetActualCostResponse, error) {
 	expiresAt := timestamppb.New(expires.UTC())
 	results := make([]*pbc.ActualCostResult, 0, len(costs))
 	for _, cost := range costs {
@@ -735,13 +735,17 @@ func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billing
 			unit = cost.UsageUnit
 		}
 		var focus *pbc.FocusCostRecord
-		// A row that names its commitment carries a FOCUS record even without a
-		// billing account, because contract_applied is the only place a host
-		// can read the commitment id from.
-		if billingAccountID != "" || appliedCommitmentID(cost.ReservationARN, cost.SavingsPlanARN) != "" {
-			if billingAccountID != "" {
-				cost.AccountID = billingAccountID
-			}
+		// A row that names its commitment carries a FOCUS record even when the
+		// caller sent no billing account, because contract_applied is the only
+		// place a host can read the commitment id from. The account then comes
+		// from the resource's own ARN. With no real account the row has no
+		// FOCUS record: an id is never invented.
+		account := billingAccountID
+		if account == "" && len(appliedCommitmentIDs(cost.ReservationARN, cost.SavingsPlanARN)) > 0 {
+			account = resourceAccountID
+		}
+		if account != "" {
+			cost.AccountID = account
 			cost.Lookback = "14_months"
 			if resourceLevel {
 				cost.Lookback = "14_days"
