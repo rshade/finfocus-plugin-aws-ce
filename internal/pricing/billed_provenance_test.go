@@ -3,6 +3,7 @@ package pricing
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer/types"
+	"github.com/rs/zerolog"
 	"github.com/rshade/finfocus-plugin-aws-ce/internal/client"
 	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
@@ -232,4 +234,52 @@ func TestResourceLevelFollowsCostExplorerPagination(t *testing.T) {
 	resp, err := calc.GetActualCost(context.Background(), costRequest(bareInstanceID, "", start, end, nil))
 	require.NoError(t, err)
 	assert.Len(t, resp.GetResults(), 2)
+}
+
+func TestFocusRecordsNeverCarryAPlaceholderAccount(t *testing.T) {
+	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	entry := CostEntry{Timestamp: day, PeriodEnd: day.Add(24 * time.Hour), Amount: 1, Currency: "USD", Service: "AmazonEC2", SavingsPlanARN: savingsPlanKey}
+
+	_, err := focusFor(entry, false)
+	require.Error(t, err, "focusFor must refuse an empty account")
+
+	for _, tc := range []struct{ name, billing, arn string }{
+		{"caller account", "111111111111", ""},
+		{"arn account", "", "123456789012"},
+		{"neither", "", ""},
+	} {
+		resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), tc.billing, tc.arn, false)
+		require.NoError(t, err, tc.name)
+		record := resp.GetResults()[0].GetFocusRecord()
+		if tc.billing == "" && tc.arn == "" {
+			assert.Nil(t, record, tc.name)
+			continue
+		}
+		require.NotNil(t, record, tc.name)
+		assert.NotEmpty(t, record.GetBillingAccountId(), tc.name)
+		assert.NotEqual(t, "unknown", record.GetBillingAccountId(), tc.name)
+		assert.NotEqual(t, "unknown", record.GetSubAccountId(), tc.name)
+		require.NoError(t, pluginsdk.ValidateFocusRecord(record), tc.name)
+	}
+}
+
+func TestRecordAccountResolvesThePluginAccountOnlyForCommitmentRows(t *testing.T) {
+	t.Setenv(AccountIDEnv, "")
+	calls := 0
+	calc := NewCalculator()
+	calc.accountID = func(context.Context) (string, error) { calls++; return "210987654321", nil }
+	commit := []CostEntry{{SavingsPlanARN: savingsPlanKey}}
+	plain := []CostEntry{{Service: "AmazonEC2"}}
+	log := zerolog.Nop()
+	ctx := context.Background()
+
+	assert.Equal(t, "210987654321", calc.recordAccount(ctx, log, "", "", commit, false))
+	assert.Equal(t, 1, calls)
+	assert.Empty(t, calc.recordAccount(ctx, log, "", "", plain, false))
+	assert.Equal(t, "123456789012", calc.recordAccount(ctx, log, "", "123456789012", commit, false))
+	assert.Empty(t, calc.recordAccount(ctx, log, "", "", commit, true), "host credentials never use the plugin account")
+	assert.Equal(t, 1, calls)
+
+	calc.accountID = func(context.Context) (string, error) { return "", errors.New("sts down") }
+	assert.Empty(t, calc.recordAccount(ctx, log, "", "", commit, false))
 }

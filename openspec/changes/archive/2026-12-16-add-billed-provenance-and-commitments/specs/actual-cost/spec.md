@@ -28,7 +28,7 @@ remain one result per group for the whole period.
 A result grouped under a reservation or Savings Plan SHALL carry every such
 commitment id in its FOCUS record `contract_applied` object, including usage
 rows. Without `billing_account_id` the record SHALL use the account of the
-resource's ARN, and a row with no real account SHALL have no FOCUS record.
+resource's ARN or else the plugin's own account, and a row with no real account SHALL have no FOCUS record.
 
 #### Scenario: Savings Plan usage row without a billing account
 

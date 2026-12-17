@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -191,7 +192,7 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 	}
 	account := entry.AccountID
 	if account == "" {
-		account = "unknown"
+		return nil, errors.New("no billing account to build a FOCUS record")
 	}
 	// A zero UsageQuantity is not a usage charge. FR-003 keys off this category.
 	usageCharge := entry.HasUsage && entry.UsageAmount > 0

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -439,7 +440,7 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 	if !perRequest && c.cache != nil {
 		if entry, ok := c.cache.getEntry(cacheKey); ok {
 			logger.Info().Int("ce_requests", 0).Msg("Cache hit for cost query")
-			return c.buildResponse(entry.Results, entry.ExpiresAt, req.GetBillingAccountId(), plan.accountID, plan.resourceLevel)
+			return c.buildResponse(entry.Results, entry.ExpiresAt, req.GetBillingAccountId(), c.recordAccount(ctx, logger, req.GetBillingAccountId(), plan.accountID, entry.Results, perRequest), plan.resourceLevel)
 		}
 	}
 
@@ -501,7 +502,7 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 
 	logger.Info().Int("ce_requests", pages).Int("results_count", len(costs)).Msg("Retrieved costs from AWS")
 
-	return c.buildResponse(costs, expires, req.GetBillingAccountId(), plan.accountID, plan.resourceLevel)
+	return c.buildResponse(costs, expires, req.GetBillingAccountId(), c.recordAccount(ctx, logger, req.GetBillingAccountId(), plan.accountID, costs, perRequest), plan.resourceLevel)
 }
 
 // fetchResourceRows queries resource-level costs. Lookups for the same account,
@@ -902,4 +903,30 @@ func actualCostIdentity(req *pbc.GetActualCostRequest) (string, string) {
 		return id, resource.GetArn()
 	}
 	return req.GetResourceId(), req.GetArn()
+}
+
+// recordAccount is the account a commitment row's FOCUS record names when the
+// caller sent no billing account: the account in the resource ARN, else the
+// plugin's own account (FINFOCUS_AWS_ACCOUNT_ID or STS). Host-supplied
+// credentials never use the plugin's account. It is empty when no real account
+// is found, and such a row then has no FOCUS record.
+func (c *Calculator) recordAccount(ctx context.Context, logger zerolog.Logger, billingAccountID, arnAccountID string, costs []CostEntry, perRequest bool) string {
+	if billingAccountID != "" || arnAccountID != "" || perRequest {
+		return arnAccountID
+	}
+	for _, cost := range costs {
+		if len(appliedCommitmentIDs(cost.ReservationARN, cost.SavingsPlanARN)) == 0 {
+			continue
+		}
+		account := os.Getenv(AccountIDEnv)
+		if account == "" {
+			var err error
+			if account, err = c.lookupAccount(ctx); err != nil {
+				logger.Warn().Msg("No account found for commitment FOCUS records; rows keep no FOCUS record")
+				return ""
+			}
+		}
+		return account
+	}
+	return ""
 }

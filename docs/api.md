@@ -280,8 +280,10 @@ Savings Plan ARN that Cost Explorer reports, so it matches the id
 too, which keep `commitment_discount_id` unset. A row grouped under both a
 reservation and a Savings Plan can't split its amount, so it lists both ids with
 no applied cost. When the caller sends no `billing_account_id`, a row that names a
-commitment takes the account from the resource's own ARN. A row with neither has
-no FOCUS record, because the plugin never invents an account.
+commitment takes the account from the resource's own ARN, else the plugin's own account
+(`FINFOCUS_AWS_ACCOUNT_ID`, or STS `GetCallerIdentity`). Calls with host-supplied
+credentials never use the plugin's account. A row with no real account has no
+FOCUS record, because the plugin never invents one.
 
 There is no response-level metadata map. A FOCUS translation failure returns an
 error instead of an incomplete successful record.
