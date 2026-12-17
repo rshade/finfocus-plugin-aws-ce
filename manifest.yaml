@@ -27,6 +27,7 @@ specification:
     - recommendations
     - batch_cost
     - resolve_resource_types
+    - contract_commitments
   servicedefinition: null
   observabilitysupport: null
 security: null

@@ -1,0 +1,36 @@
+## ADDED Requirements
+
+### Requirement: Mark actual cost provenance
+
+The plugin SHALL set `provenance` on every actual-cost result: `BILLED` when
+Cost Explorer has finalized every contributing period, and `ESTIMATED` when it
+marks any contributing period estimated.
+
+#### Scenario: Estimated day
+
+- **WHEN** Cost Explorer returns a period with `Estimated` true
+- **THEN** the result for that period carries `COST_PROVENANCE_ESTIMATED`
+- **AND** a result built only from finalized periods carries `COST_PROVENANCE_BILLED`
+
+### Requirement: Return resource-level costs per day
+
+For resource-level queries the plugin SHALL return one result per UTC day for
+each resource group and commitment identity. Account and service totals SHALL
+remain one result per group for the whole period.
+
+#### Scenario: Three days of one instance
+
+- **WHEN** an EC2 instance query covers three days and the last day is estimated
+- **THEN** the response has three results, dated by day, and only the last is `ESTIMATED`
+
+### Requirement: Name the commitment a row is billed under
+
+A result grouped under exactly one reservation or Savings Plan SHALL carry that
+commitment's id in its FOCUS record `contract_applied` object, including usage
+rows, without requiring `billing_account_id`. A result grouped under both SHALL
+name neither.
+
+#### Scenario: Savings Plan usage row without a billing account
+
+- **WHEN** a usage row is attributed to one Savings Plan and the request has no billing account
+- **THEN** the result carries a FOCUS record whose `contract_applied` names the Savings Plan ARN

@@ -68,6 +68,7 @@ requirements.
 | Projected costs | `ce:GetCostForecast`, `ce:GetCostAndUsage` |
 | Spot comparison and Spot recommendations | `ec2:DescribeSpotPriceHistory`, `pricing:GetProducts` |
 | Budgets | `budgets:ViewBudget` |
+| Contract commitments | `savingsplans:DescribeSavingsPlans` |
 | Anomalies | `ce:GetAnomalies` |
 | Rightsizing | `ce:GetRightsizingRecommendation` |
 | Savings Plans recommendations | `ce:GetSavingsPlansPurchaseRecommendation` |

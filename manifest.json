@@ -25,7 +25,8 @@
       "budgets",
       "recommendations",
       "batch_cost",
-      "resolve_resource_types"
+      "resolve_resource_types",
+      "contract_commitments"
     ]
   }
 }

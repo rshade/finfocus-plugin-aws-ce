@@ -54,6 +54,8 @@ type Calculator struct {
 	typeRegistry *pluginsdk.TypeRegistry
 	// budgets overrides the AWS Budgets client. Nil builds one on demand.
 	budgets budgetLister
+	// savingsPlans overrides the Savings Plans client. Nil builds one on demand.
+	savingsPlans savingsPlanLister
 	// accountID overrides STS when FINFOCUS_AWS_ACCOUNT_ID is empty.
 	accountID func(context.Context) (string, error)
 	// spotComparison answers EC2 instance projections with a Spot quote.
@@ -77,12 +79,13 @@ var (
 	_ pluginsdk.RecommendationsProvider      = (*Calculator)(nil)
 	_ pluginsdk.HistoricalCarbonProvider     = (*Calculator)(nil)
 	_ pluginsdk.BudgetsProvider              = (*Calculator)(nil)
+	_ pluginsdk.ContractCommitmentProvider   = (*Calculator)(nil)
 )
 
 // PluginName is the plugin's install name. Use it wherever the plugin states its name.
 const PluginName = "aws-ce"
 
-const supportedRPCs = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes"
+const supportedRPCs = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes,GetContractCommitments"
 
 // CalculatorOption configures a calculator before requests are served.
 type CalculatorOption func(*Calculator)
@@ -158,6 +161,7 @@ func (c *Calculator) GetPluginInfo(ctx context.Context, _ *pbc.GetPluginInfoRequ
 			pbc.PluginCapability_PLUGIN_CAPABILITY_RECOMMENDATIONS,
 			pbc.PluginCapability_PLUGIN_CAPABILITY_BATCH_COST,
 			pbc.PluginCapability_PLUGIN_CAPABILITY_RESOLVE_RESOURCE_TYPES,
+			pbc.PluginCapability_PLUGIN_CAPABILITY_CONTRACT_COMMITMENTS,
 		},
 		Settings: pluginSettings(),
 	}
@@ -470,7 +474,11 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 		return nil, mapCostError(resourceID, err)
 	}
 
-	costs, err := aggregateCosts(clientCosts)
+	aggregate := aggregateCosts
+	if plan.resourceLevel {
+		aggregate = aggregateCostsByDay
+	}
+	costs, err := aggregate(clientCosts)
 	if err != nil {
 		logger.Error().Err(err).Msg("Failed to aggregate costs")
 		return nil, mapCostError(resourceID, err)
@@ -727,8 +735,13 @@ func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billing
 			unit = cost.UsageUnit
 		}
 		var focus *pbc.FocusCostRecord
-		if billingAccountID != "" {
-			cost.AccountID = billingAccountID
+		// A row that names its commitment carries a FOCUS record even without a
+		// billing account, because contract_applied is the only place a host
+		// can read the commitment id from.
+		if billingAccountID != "" || appliedCommitmentID(cost.ReservationARN, cost.SavingsPlanARN) != "" {
+			if billingAccountID != "" {
+				cost.AccountID = billingAccountID
+			}
 			cost.Lookback = "14_months"
 			if resourceLevel {
 				cost.Lookback = "14_days"
@@ -739,7 +752,12 @@ func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billing
 				return nil, status.Errorf(codes.Internal, "translating AWS costs to FOCUS: %v", err)
 			}
 		}
+		provenance := pbc.CostProvenance_COST_PROVENANCE_BILLED
+		if cost.Estimated {
+			provenance = pbc.CostProvenance_COST_PROVENANCE_ESTIMATED
+		}
 		results = append(results, &pbc.ActualCostResult{
+			Provenance:  provenance,
 			Timestamp:   timestamppb.New(cost.Timestamp.UTC()),
 			Cost:        cost.Amount,
 			UsageAmount: usage,

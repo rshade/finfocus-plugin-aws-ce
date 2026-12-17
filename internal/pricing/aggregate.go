@@ -78,6 +78,16 @@ func ratDecimal(r *big.Rat) string {
 }
 
 func aggregateCosts(rows []client.CostResult) ([]CostEntry, error) {
+	return aggregateCostRows(rows, false)
+}
+
+// aggregateCostsByDay keeps each UTC day of a group as its own entry, so a host
+// can read the bill day by day and drop the days Cost Explorer still estimates.
+func aggregateCostsByDay(rows []client.CostResult) ([]CostEntry, error) {
+	return aggregateCostRows(rows, true)
+}
+
+func aggregateCostRows(rows []client.CostResult, perDay bool) ([]CostEntry, error) {
 	type acc struct {
 		entry        CostEntry
 		cost         *big.Rat
@@ -99,6 +109,9 @@ func aggregateCosts(rows []client.CostResult) ([]CostEntry, error) {
 			}
 		}
 		key := costMergeKey(row)
+		if perDay {
+			key += "\x00" + row.StartDate.UTC().Format(time.DateOnly)
+		}
 		a, ok := byKey[key]
 		if !ok {
 			a = &acc{entry: CostEntry{
@@ -251,6 +264,17 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 			"",
 		)
 	}
+	if appliedID := appliedCommitmentID(ri, sp); appliedID != "" {
+		applied, err := pluginsdk.FormatContractApplied([]pluginsdk.ContractAppliedElement{{
+			ContractID:   appliedID,
+			CommitmentID: appliedID,
+			AppliedCost:  &entry.Amount,
+		}})
+		if err != nil {
+			return nil, fmt.Errorf("formatting contract applied: %w", err)
+		}
+		builder = builder.WithContractAppliedObject(applied)
+	}
 	if copyRawIDs {
 		if ri != "" {
 			builder = builder.WithExtension("reservation_id", ri)
@@ -270,4 +294,18 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 		record.CommitmentDiscountType = commitmentType
 	}
 	return record, nil
+}
+
+// appliedCommitmentID is the commitment a row is billed under, for contract_applied.
+// A row grouped under both a reservation and a Savings Plan cannot say how its
+// amount splits between them, so it names neither.
+func appliedCommitmentID(reservation, savingsPlan string) string {
+	switch {
+	case reservation != "" && savingsPlan == "":
+		return reservation
+	case savingsPlan != "" && reservation == "":
+		return savingsPlan
+	default:
+		return ""
+	}
 }
