@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -282,4 +285,65 @@ func TestRecordAccountResolvesThePluginAccountOnlyForCommitmentRows(t *testing.T
 
 	calc.accountID = func(context.Context) (string, error) { return "", errors.New("sts down") }
 	assert.Empty(t, calc.recordAccount(ctx, log, "", "", commit, false))
+}
+
+func commitmentRPCCalc(t *testing.T) *Calculator {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		target := r.Header.Get("X-Amz-Target")
+		switch target[strings.LastIndex(target, ".")+1:] {
+		case "GetDimensionValues":
+			var input costexplorer.GetDimensionValuesInput
+			_ = json.NewDecoder(r.Body).Decode(&input)
+			values := []map[string]any{}
+			if input.Dimension == types.DimensionSavingsPlanArn {
+				values = append(values, map[string]any{"Value": savingsPlanKey})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"DimensionValues": values})
+		default:
+			metrics := map[string]any{"UnblendedCost": map[string]string{"Amount": "1.00", "Unit": "USD"}, "AmortizedCost": map[string]string{"Amount": "1.00", "Unit": "USD"}}
+			group := map[string]any{"Keys": []string{"AmazonEC2"}, "Metrics": metrics}
+			period := map[string]any{"TimePeriod": map[string]string{"Start": "2026-09-01", "End": "2026-09-02"}, "Groups": []map[string]any{group}}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ResultsByTime": []map[string]any{period}})
+		}
+	}))
+	t.Cleanup(server.Close)
+	ce, err := client.NewClient(context.Background(), client.Config{Region: "us-east-1", BaseEndpoint: server.URL, AccessKeyID: "test", SecretAccessKey: "test"})
+	require.NoError(t, err)
+	calc := NewCalculatorWithClient(ce)
+	calc.cache = nil
+	calc.accountID = func(context.Context) (string, error) { return "210987654321", nil }
+	return calc
+}
+
+func commitmentRecords(t *testing.T, calc *Calculator) []*pbc.FocusCostRecord {
+	t.Helper()
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	resp, err := calc.GetActualCost(context.Background(), costRequest("aws-account-total", "", start, start.Add(24*time.Hour), nil))
+	require.NoError(t, err)
+	var records []*pbc.FocusCostRecord
+	for _, result := range resp.GetResults() {
+		if record := result.GetFocusRecord(); record != nil {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+func TestGetActualCostCommitmentRowsTakeThePluginAccountWhenNoneIsSent(t *testing.T) {
+	t.Setenv(AccountIDEnv, "")
+	records := commitmentRecords(t, commitmentRPCCalc(t))
+	require.Len(t, records, 1, "only the commitment row has a FOCUS record")
+	assert.Equal(t, "210987654321", records[0].GetBillingAccountId())
+	assert.Equal(t, []string{savingsPlanKey}, appliedIDs(t, records[0]))
+	require.NoError(t, pluginsdk.ValidateFocusRecord(records[0]))
+
+	t.Setenv(AccountIDEnv, "111122223333")
+	records = commitmentRecords(t, commitmentRPCCalc(t))
+	require.Len(t, records, 1)
+	assert.Equal(t, "111122223333", records[0].GetBillingAccountId(), "the configured account wins over STS")
+
+	t.Setenv(AccountIDEnv, "unknown")
+	assert.Empty(t, commitmentRecords(t, commitmentRPCCalc(t)), "a malformed configured account is reported, not used")
 }

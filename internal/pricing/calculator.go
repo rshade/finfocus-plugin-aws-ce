@@ -919,6 +919,10 @@ func (c *Calculator) recordAccount(ctx context.Context, logger zerolog.Logger, b
 			continue
 		}
 		account := os.Getenv(AccountIDEnv)
+		if account != "" && !accountIDPattern.MatchString(account) {
+			logger.Warn().Str("setting", AccountIDEnv).Msg("Setting is not a 12-digit AWS account id; commitment rows keep no FOCUS record")
+			return ""
+		}
 		if account == "" {
 			var err error
 			if account, err = c.lookupAccount(ctx); err != nil {
@@ -930,3 +934,5 @@ func (c *Calculator) recordAccount(ctx context.Context, logger zerolog.Logger, b
 	}
 	return ""
 }
+
+var accountIDPattern = regexp.MustCompile(`^[0-9]{12}$`)
