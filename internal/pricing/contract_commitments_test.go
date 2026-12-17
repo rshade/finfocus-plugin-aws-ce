@@ -147,6 +147,8 @@ func TestGetContractCommitmentsMapsAWSFailures(t *testing.T) {
 	}{
 		{"access denied", fmt.Errorf("describing savings plans: %w", &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "role arn:aws:iam::1:role/secret"}), codes.PermissionDenied},
 		{"expired token", &smithy.GenericAPIError{Code: "ExpiredToken"}, codes.Unauthenticated},
+		{"throttled", fmt.Errorf("describing savings plans: %w", &smithy.GenericAPIError{Code: "ThrottlingException", Message: "secret"}), codes.ResourceExhausted},
+		{"too many requests", &smithy.GenericAPIError{Code: "TooManyRequestsException"}, codes.ResourceExhausted},
 		{"other", errors.New("boom secret-detail"), codes.Internal},
 		{"canceled", context.Canceled, codes.Canceled},
 	} {

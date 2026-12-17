@@ -103,6 +103,14 @@ func savingsPlansError(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return status.FromContextError(err).Err()
 	}
+	// The Savings Plans API reports throttling with the generic AWS codes, which
+	// the shared Cost Explorer mapping does not list.
+	if code, ok := awsAPIErrorCode(err); ok {
+		switch code {
+		case "ThrottlingException", "Throttling", "TooManyRequestsException":
+			return statusWithDetail(codes.ResourceExhausted, awsFailureText(err, code), pbc.ErrorCode_ERROR_CODE_RATE_LIMITED)
+		}
+	}
 	if mapped, ok := mapAWSAPIError(err); ok {
 		return mapped
 	}

@@ -16,7 +16,9 @@ with no `billing_account_id`, and reads each result as a day bucket
   keep `commitment_discount_id` unset as before. A both-commitments row cannot
   split its amount, so it carries ids with no applied cost.
 - A record built only to carry a commitment id takes the account from the
-  resource's ARN, else the plugin's own account. With no real account the row has no record.
+  resource's ARN, else the plugin's own account. A request with host-supplied
+  credentials never uses the plugin's account, so a bare instance id there gets
+  no record. With no real account the row has no record.
 - Commitments are the Savings Plan ARN, the value Cost Explorer reports as
   `SAVINGS_PLAN_ARN`, so rows and the dataset join. The cost is the hourly
   commitment times the term. The call honours per-request credentials, unlike

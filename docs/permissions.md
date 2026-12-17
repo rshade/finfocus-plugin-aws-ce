@@ -182,7 +182,8 @@ legacy, so confirm the labels in your console.
 | --- | --- | --- |
 | Cost Explorer endpoint | All cost, forecast, anomaly, and recommendation calls | Global service. Region doesn't select a dataset |
 | `budgets.amazonaws.com` | Budgets | `us-east-1` |
-| STS endpoint | Role assumption, budget account lookup | |
+| `savingsplans.amazonaws.com` | Contract commitments | Global endpoint, HTTPS |
+| STS endpoint | Role assumption, budget account lookup, account lookup for commitment FOCUS records | |
 | Price List endpoint in `us-east-1` | Spot comparison and Spot recommendations | On-demand hourly rate |
 | EC2 endpoint in the instance's region | Spot comparison and Spot recommendations | Spot price history |
 | `spot-bid-advisor.s3.amazonaws.com` | Spot comparison and Spot recommendations | Public JSON feed for the interruption score. Needs no credentials |

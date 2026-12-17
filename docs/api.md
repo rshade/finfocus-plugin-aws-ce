@@ -245,7 +245,7 @@ Each `ActualCostResult` contains:
 | `usage_amount`, `usage_unit` | double, string | Zero and empty for these queries |
 | `expires_at` | `Timestamp` | Expiry based on the cache policy |
 | `provenance` | `CostProvenance` | `BILLED` for a period Cost Explorer has finalized. `ESTIMATED` when AWS marks any contributing period estimated |
-| `focus_record` | `FocusCostRecord` | Present when the caller supplies `billing_account_id`, and for any row that names exactly one commitment |
+| `focus_record` | `FocusCostRecord` | Present when the caller supplies `billing_account_id`. Without it, present for a row that names a reservation, a Savings Plan, or both, when an account is available as described in [FOCUS records](#focus-records) |
 
 ### FOCUS records
 
