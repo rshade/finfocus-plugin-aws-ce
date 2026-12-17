@@ -145,4 +145,7 @@ func (p *PluginProcess) Stop() error {
 }
 
 // Logs returns a synchronized snapshot of process stderr.
+// Conn is the plugin's gRPC connection, for services beyond Client.
+func (p *PluginProcess) Conn() *grpc.ClientConn { return p.conn }
+
 func (p *PluginProcess) Logs() string { return p.logs.String() }

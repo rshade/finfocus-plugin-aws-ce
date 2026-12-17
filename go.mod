@@ -11,6 +11,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/costexplorer v1.76.1
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.352.1
 	github.com/aws/aws-sdk-go-v2/service/pricing v1.51.10
+	github.com/aws/aws-sdk-go-v2/service/savingsplans v1.42.0
 	github.com/aws/aws-sdk-go-v2/service/sts v1.55.1
 	github.com/aws/aws-sdk-go-v2/service/sustainability v1.10.9
 	github.com/aws/smithy-go v1.29.0

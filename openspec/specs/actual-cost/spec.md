@@ -29,3 +29,45 @@ calling Cost Explorer. Covered by `TestGetActualCost_BareInstanceID` in
 
 - **WHEN** the caller requests an instance period older than 14 days
 - **THEN** the plugin returns `InvalidArgument` without making an AWS call
+
+### Requirement: Mark actual cost provenance
+
+The plugin SHALL set `provenance` on every actual-cost result: `BILLED` when
+Cost Explorer has finalized every contributing period, and `ESTIMATED` when it
+marks any contributing period estimated.
+
+#### Scenario: Estimated day
+
+- **WHEN** Cost Explorer returns a period with `Estimated` true
+- **THEN** the result for that period carries `COST_PROVENANCE_ESTIMATED`
+- **AND** a result built only from finalized periods carries `COST_PROVENANCE_BILLED`
+
+### Requirement: Return resource-level costs per day
+
+For resource-level queries the plugin SHALL return one result per UTC day for
+each resource group and commitment identity. Account and service totals SHALL
+remain one result per group for the whole period.
+
+#### Scenario: Three days of one instance
+
+- **WHEN** an EC2 instance query covers three days and the last day is estimated
+- **THEN** the response has three results, dated by day, and only the last is `ESTIMATED`
+
+### Requirement: Name the commitment a row is billed under
+
+A result grouped under a reservation or Savings Plan SHALL carry every such
+commitment id in its FOCUS record `contract_applied` object, including usage
+rows. Without `billing_account_id` the record SHALL use the account of the
+resource's ARN, else the plugin's own account. The plugin SHALL NOT use its own
+account when the request carries host-supplied credentials. A row with no real
+account SHALL have no FOCUS record.
+
+#### Scenario: Savings Plan usage row without a billing account
+
+- **WHEN** a usage row is attributed to one Savings Plan and the request has no billing account
+- **THEN** the result carries a FOCUS record whose `contract_applied` names the Savings Plan ARN
+
+#### Scenario: Host credentials and a bare instance id
+
+- **WHEN** a request with host-supplied credentials and no billing account names a bare instance id, and Cost Explorer attributes a row to a Savings Plan
+- **THEN** the plugin doesn't fall back to its own account and the result carries no FOCUS record

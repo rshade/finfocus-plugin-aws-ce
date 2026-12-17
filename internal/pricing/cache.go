@@ -63,7 +63,7 @@ const (
 	closedHistoryTTL   = 24 * time.Hour
 	recentCostTTL      = 15 * time.Minute
 	recentCostHorizon  = 48 * time.Hour
-	cacheVersion       = "v2"
+	cacheVersion       = "v3"
 	cacheGranularity   = "DAILY"
 	cacheMetric        = "UnblendedCost"
 	cacheGroupService  = "SERVICE"

@@ -1,0 +1,349 @@
+package pricing
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
+	"github.com/aws/aws-sdk-go-v2/service/costexplorer/types"
+	"github.com/rs/zerolog"
+	"github.com/rshade/finfocus-plugin-aws-ce/internal/client"
+	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
+	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func dayResult(start, end string, estimated bool, key, amount string) types.ResultByTime {
+	return types.ResultByTime{
+		TimePeriod: &types.DateInterval{Start: aws.String(start), End: aws.String(end)},
+		Estimated:  estimated,
+		Groups: []types.Group{{
+			Keys:    []string{key},
+			Metrics: map[string]types.MetricValue{"UnblendedCost": {Amount: aws.String(amount), Unit: aws.String("USD")}},
+		}},
+	}
+}
+
+func threeDayCalc(key string) *Calculator {
+	mockAPI := &mockCostExplorerAPI{
+		GetCostAndUsageFunc: func(context.Context, *costexplorer.GetCostAndUsageInput, ...func(*costexplorer.Options)) (*costexplorer.GetCostAndUsageOutput, error) {
+			return &costexplorer.GetCostAndUsageOutput{ResultsByTime: []types.ResultByTime{
+				dayResult("2026-12-12", "2026-12-13", false, key, "1.00"),
+				dayResult("2026-12-13", "2026-12-14", false, key, "2.00"),
+				dayResult("2026-12-14", "2026-12-15", true, key, "3.00"),
+			}}, nil
+		},
+	}
+	calc := NewCalculatorWithClient(client.NewClientWithAPI(mockAPI, "us-east-1"))
+	calc.cache = nil
+	return calc
+}
+
+func TestGetActualCostResourceLevelReturnsOneBilledOrEstimatedResultPerDay(t *testing.T) {
+	start, end := recentCostWindow()
+	resp, err := threeDayCalc(bareInstanceID).GetActualCost(context.Background(), costRequest(bareInstanceID, "", start, end, nil))
+	require.NoError(t, err)
+	require.Len(t, resp.GetResults(), 3)
+
+	wantCost := []float64{1, 2, 3}
+	wantProvenance := []pbc.CostProvenance{
+		pbc.CostProvenance_COST_PROVENANCE_BILLED,
+		pbc.CostProvenance_COST_PROVENANCE_BILLED,
+		pbc.CostProvenance_COST_PROVENANCE_ESTIMATED,
+	}
+	for i, result := range resp.GetResults() {
+		assert.Equal(t, time.Date(2026, 12, 12+i, 0, 0, 0, 0, time.UTC), result.GetTimestamp().AsTime(), "day %d", i)
+		assert.InDelta(t, wantCost[i], result.GetCost(), 1e-9, "day %d", i)
+		assert.Equal(t, wantProvenance[i], result.GetProvenance(), "day %d", i)
+		assert.Nil(t, result.GetFocusRecord(), "no billing account and no commitment means no FOCUS record")
+	}
+}
+
+func TestGetActualCostTotalsStayAggregatedAndEstimatedWhenAnyDayIs(t *testing.T) {
+	start, end := recentCostWindow()
+	resp, err := threeDayCalc("Amazon Elastic Compute Cloud - Compute").GetActualCost(context.Background(), costRequest("aws-account-total", "", start, end, nil))
+	require.NoError(t, err)
+	require.Len(t, resp.GetResults(), 1)
+	assert.InDelta(t, 6, resp.GetResults()[0].GetCost(), 1e-9)
+	assert.Equal(t, pbc.CostProvenance_COST_PROVENANCE_ESTIMATED, resp.GetResults()[0].GetProvenance())
+}
+
+func TestGetActualCostFinalizedDaysAreBilled(t *testing.T) {
+	mockAPI := pricedCostAPI()
+	calc := NewCalculatorWithClient(client.NewClientWithAPI(mockAPI, "us-east-1"))
+	calc.cache = nil
+	start, end := recentCostWindow()
+	resp, err := calc.GetActualCost(context.Background(), costRequest("aws-account-total", "", start, end, nil))
+	require.NoError(t, err)
+	require.Len(t, resp.GetResults(), 1)
+	assert.Equal(t, pbc.CostProvenance_COST_PROVENANCE_BILLED, resp.GetResults()[0].GetProvenance())
+}
+
+func appliedIDs(t *testing.T, record *pbc.FocusCostRecord) []string {
+	t.Helper()
+	var document struct {
+		Elements []struct {
+			ContractCommitmentID string `json:"ContractCommitmentId"`
+		} `json:"Elements"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(record.GetContractApplied()), &document))
+	ids := make([]string, 0, len(document.Elements))
+	for _, element := range document.Elements {
+		ids = append(ids, element.ContractCommitmentID)
+	}
+	return ids
+}
+
+func TestBuildResponseCommitmentRowsNameTheirCommitment(t *testing.T) {
+	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	base := CostEntry{Timestamp: day, PeriodEnd: day.Add(24 * time.Hour), Amount: 2.5, Currency: "USD", Service: "AmazonEC2", Metric: "AmortizedCost"}
+
+	for _, tc := range []struct {
+		name        string
+		reservation string
+		savings     string
+		usage       float64
+		wantIDs     []string
+		wantRecord  bool
+	}{
+		{name: "savings plan usage row", savings: savingsPlanKey, usage: 24, wantIDs: []string{savingsPlanKey}, wantRecord: true},
+		{name: "reservation usage row", reservation: reservationKey, usage: 24, wantIDs: []string{reservationKey}, wantRecord: true},
+		{name: "savings plan fee row", savings: savingsPlanKey, wantIDs: []string{savingsPlanKey}, wantRecord: true},
+		{name: "both commitments are all listed", reservation: reservationKey, savings: savingsPlanKey, usage: 24, wantIDs: []string{reservationKey, savingsPlanKey}, wantRecord: true},
+		{name: "no commitment", usage: 24},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := base
+			entry.ReservationARN, entry.SavingsPlanARN = tc.reservation, tc.savings
+			if tc.usage > 0 {
+				entry.HasUsage, entry.UsageAmount, entry.UsageUnit = true, tc.usage, "Hrs"
+			}
+			resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), "", "123456789012", true)
+			require.NoError(t, err)
+			require.Len(t, resp.GetResults(), 1)
+			record := resp.GetResults()[0].GetFocusRecord()
+			if !tc.wantRecord {
+				assert.Nil(t, record)
+				return
+			}
+			require.NotNil(t, record)
+			require.NoError(t, pluginsdk.ValidateFocusRecord(record))
+			assert.Equal(t, tc.wantIDs, appliedIDs(t, record))
+			assert.Equal(t, "USD", record.GetBillingCurrency())
+			assert.Equal(t, "123456789012", record.GetBillingAccountId())
+		})
+	}
+}
+
+func TestBuildResponseKeepsCallerBillingAccountOnCommitmentRows(t *testing.T) {
+	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	entry := CostEntry{Timestamp: day, PeriodEnd: day.Add(24 * time.Hour), Amount: 2.5, Currency: "USD", Service: "AmazonEC2", SavingsPlanARN: savingsPlanKey, HasUsage: true, UsageAmount: 24, UsageUnit: "Hrs"}
+	resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), "999999999999", "123456789012", false)
+	require.NoError(t, err)
+	record := resp.GetResults()[0].GetFocusRecord()
+	assert.Equal(t, "999999999999", record.GetBillingAccountId())
+	assert.Equal(t, []string{savingsPlanKey}, appliedIDs(t, record))
+}
+
+func TestAggregateCostsByDayKeepsDaysApartAndMergesWithinADay(t *testing.T) {
+	rows := []client.CostResult{
+		costRow("2026-12-12", "1.00", false),
+		costRow("2026-12-12", "0.50", false),
+		costRow("2026-12-13", "2.00", true),
+	}
+	entries, err := aggregateCostsByDay(rows)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	assert.InDelta(t, 1.5, entries[0].Amount, 1e-9)
+	assert.False(t, entries[0].Estimated)
+	assert.InDelta(t, 2, entries[1].Amount, 1e-9)
+	assert.True(t, entries[1].Estimated)
+
+	merged, err := aggregateCosts(rows)
+	require.NoError(t, err)
+	assert.Len(t, merged, 1)
+}
+
+func costRow(day, amount string, estimated bool) client.CostResult {
+	start, _ := time.Parse(time.DateOnly, day)
+	exact, _ := new(big.Rat).SetString(amount)
+	return client.CostResult{AmountExact: exact, Currency: "USD", ServiceName: bareInstanceID, Estimated: estimated, StartDate: start, EndDate: start.Add(24 * time.Hour)}
+}
+
+func TestBuildResponseNeverInventsABillingAccount(t *testing.T) {
+	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	entry := CostEntry{Timestamp: day, PeriodEnd: day.Add(24 * time.Hour), Amount: 2.5, Currency: "USD", Service: "AmazonEC2", SavingsPlanARN: savingsPlanKey}
+	resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), "", "", true)
+	require.NoError(t, err)
+	assert.Nil(t, resp.GetResults()[0].GetFocusRecord())
+}
+
+func TestResourceLevelDayResultsSumToTheAggregatedAmountAndStayInsideTheirDay(t *testing.T) {
+	rows := []client.CostResult{
+		costRow("2026-12-12", "1.10", false),
+		costRow("2026-12-13", "2.20", false),
+		costRow("2026-12-14", "3.30", true),
+	}
+	days, err := aggregateCostsByDay(rows)
+	require.NoError(t, err)
+	merged, err := aggregateCosts(rows)
+	require.NoError(t, err)
+	require.Len(t, merged, 1)
+
+	sum := 0.0
+	for _, d := range days {
+		sum += d.Amount
+	}
+	assert.InDelta(t, merged[0].Amount, sum, 1e-9)
+
+	resp, err := NewCalculator().buildResponse(days, time.Now().Add(time.Hour), "123456789012", "", true)
+	require.NoError(t, err)
+	require.Len(t, resp.GetResults(), 3)
+	for i, result := range resp.GetResults() {
+		dayStart := time.Date(2026, 12, 12+i, 0, 0, 0, 0, time.UTC)
+		record := result.GetFocusRecord()
+		assert.Equal(t, dayStart, result.GetTimestamp().AsTime())
+		assert.Equal(t, dayStart, record.GetChargePeriodStart().AsTime())
+		assert.Equal(t, dayStart.Add(24*time.Hour), record.GetChargePeriodEnd().AsTime())
+	}
+}
+
+func TestResourceLevelFollowsCostExplorerPagination(t *testing.T) {
+	calls := 0
+	mockAPI := &mockCostExplorerAPI{
+		GetCostAndUsageFunc: func(context.Context, *costexplorer.GetCostAndUsageInput, ...func(*costexplorer.Options)) (*costexplorer.GetCostAndUsageOutput, error) {
+			calls++
+			if calls == 1 {
+				return &costexplorer.GetCostAndUsageOutput{
+					ResultsByTime: []types.ResultByTime{dayResult("2026-12-12", "2026-12-13", false, bareInstanceID, "1.00")},
+					NextPageToken: aws.String("p2"),
+				}, nil
+			}
+			return &costexplorer.GetCostAndUsageOutput{ResultsByTime: []types.ResultByTime{dayResult("2026-12-13", "2026-12-14", false, bareInstanceID, "2.00")}}, nil
+		},
+	}
+	calc := NewCalculatorWithClient(client.NewClientWithAPI(mockAPI, "us-east-1"))
+	calc.cache = nil
+	start, end := recentCostWindow()
+	resp, err := calc.GetActualCost(context.Background(), costRequest(bareInstanceID, "", start, end, nil))
+	require.NoError(t, err)
+	assert.Len(t, resp.GetResults(), 2)
+}
+
+func TestFocusRecordsNeverCarryAPlaceholderAccount(t *testing.T) {
+	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	entry := CostEntry{Timestamp: day, PeriodEnd: day.Add(24 * time.Hour), Amount: 1, Currency: "USD", Service: "AmazonEC2", SavingsPlanARN: savingsPlanKey}
+
+	_, err := focusFor(entry, false)
+	require.Error(t, err, "focusFor must refuse an empty account")
+
+	for _, tc := range []struct{ name, billing, arn string }{
+		{"caller account", "111111111111", ""},
+		{"arn account", "", "123456789012"},
+		{"neither", "", ""},
+	} {
+		resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), tc.billing, tc.arn, false)
+		require.NoError(t, err, tc.name)
+		record := resp.GetResults()[0].GetFocusRecord()
+		if tc.billing == "" && tc.arn == "" {
+			assert.Nil(t, record, tc.name)
+			continue
+		}
+		require.NotNil(t, record, tc.name)
+		assert.NotEmpty(t, record.GetBillingAccountId(), tc.name)
+		assert.NotEqual(t, "unknown", record.GetBillingAccountId(), tc.name)
+		assert.NotEqual(t, "unknown", record.GetSubAccountId(), tc.name)
+		require.NoError(t, pluginsdk.ValidateFocusRecord(record), tc.name)
+	}
+}
+
+func TestRecordAccountResolvesThePluginAccountOnlyForCommitmentRows(t *testing.T) {
+	t.Setenv(AccountIDEnv, "")
+	calls := 0
+	calc := NewCalculator()
+	calc.accountID = func(context.Context) (string, error) { calls++; return "210987654321", nil }
+	commit := []CostEntry{{SavingsPlanARN: savingsPlanKey}}
+	plain := []CostEntry{{Service: "AmazonEC2"}}
+	log := zerolog.Nop()
+	ctx := context.Background()
+
+	assert.Equal(t, "210987654321", calc.recordAccount(ctx, log, "", "", commit, false))
+	assert.Equal(t, 1, calls)
+	assert.Empty(t, calc.recordAccount(ctx, log, "", "", plain, false))
+	assert.Equal(t, "123456789012", calc.recordAccount(ctx, log, "", "123456789012", commit, false))
+	assert.Empty(t, calc.recordAccount(ctx, log, "", "", commit, true), "host credentials never use the plugin account")
+	assert.Equal(t, 1, calls)
+
+	calc.accountID = func(context.Context) (string, error) { return "", errors.New("sts down") }
+	assert.Empty(t, calc.recordAccount(ctx, log, "", "", commit, false))
+}
+
+func commitmentRPCCalc(t *testing.T) *Calculator {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		target := r.Header.Get("X-Amz-Target")
+		switch target[strings.LastIndex(target, ".")+1:] {
+		case "GetDimensionValues":
+			var input costexplorer.GetDimensionValuesInput
+			_ = json.NewDecoder(r.Body).Decode(&input)
+			values := []map[string]any{}
+			if input.Dimension == types.DimensionSavingsPlanArn {
+				values = append(values, map[string]any{"Value": savingsPlanKey})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"DimensionValues": values})
+		default:
+			metrics := map[string]any{"UnblendedCost": map[string]string{"Amount": "1.00", "Unit": "USD"}, "AmortizedCost": map[string]string{"Amount": "1.00", "Unit": "USD"}}
+			group := map[string]any{"Keys": []string{"AmazonEC2"}, "Metrics": metrics}
+			period := map[string]any{"TimePeriod": map[string]string{"Start": "2026-09-01", "End": "2026-09-02"}, "Groups": []map[string]any{group}}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ResultsByTime": []map[string]any{period}})
+		}
+	}))
+	t.Cleanup(server.Close)
+	ce, err := client.NewClient(context.Background(), client.Config{Region: "us-east-1", BaseEndpoint: server.URL, AccessKeyID: "test", SecretAccessKey: "test"})
+	require.NoError(t, err)
+	calc := NewCalculatorWithClient(ce)
+	calc.cache = nil
+	calc.accountID = func(context.Context) (string, error) { return "210987654321", nil }
+	return calc
+}
+
+func commitmentRecords(t *testing.T, calc *Calculator) []*pbc.FocusCostRecord {
+	t.Helper()
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	resp, err := calc.GetActualCost(context.Background(), costRequest("aws-account-total", "", start, start.Add(24*time.Hour), nil))
+	require.NoError(t, err)
+	var records []*pbc.FocusCostRecord
+	for _, result := range resp.GetResults() {
+		if record := result.GetFocusRecord(); record != nil {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+func TestGetActualCostCommitmentRowsTakeThePluginAccountWhenNoneIsSent(t *testing.T) {
+	t.Setenv(AccountIDEnv, "")
+	records := commitmentRecords(t, commitmentRPCCalc(t))
+	require.Len(t, records, 1, "only the commitment row has a FOCUS record")
+	assert.Equal(t, "210987654321", records[0].GetBillingAccountId())
+	assert.Equal(t, []string{savingsPlanKey}, appliedIDs(t, records[0]))
+	require.NoError(t, pluginsdk.ValidateFocusRecord(records[0]))
+
+	t.Setenv(AccountIDEnv, "111122223333")
+	records = commitmentRecords(t, commitmentRPCCalc(t))
+	require.Len(t, records, 1)
+	assert.Equal(t, "111122223333", records[0].GetBillingAccountId(), "the configured account wins over STS")
+
+	t.Setenv(AccountIDEnv, "unknown")
+	assert.Empty(t, commitmentRecords(t, commitmentRPCCalc(t)), "a malformed configured account is reported, not used")
+}

@@ -14,6 +14,7 @@ For credential sources and host-supplied credentials, see
 | Account and service projected costs | `ce:GetCostForecast`, `ce:GetCostAndUsage` | Cost Explorer enabled |
 | EC2 Spot comparison and move-to-Spot recommendations (opt-in) | `ec2:DescribeSpotPriceHistory`, `pricing:GetProducts` | Outbound HTTPS to `spot-bid-advisor.s3.amazonaws.com`. Used by `GetProjectedCost` and by `GetRecommendations` for target resources |
 | Budgets | `budgets:ViewBudget` | Process credentials only. See [Budgets](#budgets) |
+| Contract commitments (Savings Plans) | `savingsplans:DescribeSavingsPlans` | Served from `us-east-1`. Uses host-supplied credentials when present. See [Contract commitments](#contract-commitments) |
 | Anomalies | `ce:GetAnomalies` | Anomaly monitors in the account |
 | EC2 rightsizing recommendations | `ce:GetRightsizingRecommendation` | [Rightsizing enabled](#account-settings) |
 | Savings Plans recommendations | `ce:GetSavingsPlansPurchaseRecommendation` | An existing AWS recommendation |
@@ -65,6 +66,12 @@ This policy covers every feature. Remove statements you don't need.
       "Sid": "Budgets",
       "Effect": "Allow",
       "Action": "budgets:ViewBudget",
+      "Resource": "*"
+    },
+    {
+      "Sid": "ContractCommitments",
+      "Effect": "Allow",
+      "Action": "savingsplans:DescribeSavingsPlans",
       "Resource": "*"
     },
     {
@@ -139,6 +146,15 @@ process identity.
 The account comes from `FINFOCUS_AWS_ACCOUNT_ID`. When that is empty, the plugin
 calls STS `GetCallerIdentity` with the process credentials.
 
+## Contract commitments
+
+`GetContractCommitments` lists the account's Savings Plans through
+`savingsplans:DescribeSavingsPlans`, always against `us-east-1`. Unlike budgets,
+it uses host-supplied keys and `role_arn` when the host sends them, so a call
+for one tenant never reads the plugin account's plans. Without them it uses the
+process credential chain. A denied call returns `PermissionDenied`, and the rest
+of the plugin keeps working.
+
 ## Account settings
 
 IAM permission isn't enough for some features. Make these settings in the
@@ -166,7 +182,8 @@ legacy, so confirm the labels in your console.
 | --- | --- | --- |
 | Cost Explorer endpoint | All cost, forecast, anomaly, and recommendation calls | Global service. Region doesn't select a dataset |
 | `budgets.amazonaws.com` | Budgets | `us-east-1` |
-| STS endpoint | Role assumption, budget account lookup | |
+| `savingsplans.amazonaws.com` | Contract commitments | Global endpoint, HTTPS |
+| STS endpoint | Role assumption, budget account lookup, account lookup for commitment FOCUS records | |
 | Price List endpoint in `us-east-1` | Spot comparison and Spot recommendations | On-demand hourly rate |
 | EC2 endpoint in the instance's region | Spot comparison and Spot recommendations | Spot price history |
 | `spot-bid-advisor.s3.amazonaws.com` | Spot comparison and Spot recommendations | Public JSON feed for the interruption score. Needs no credentials |

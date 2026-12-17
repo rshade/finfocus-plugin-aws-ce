@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -54,6 +55,8 @@ type Calculator struct {
 	typeRegistry *pluginsdk.TypeRegistry
 	// budgets overrides the AWS Budgets client. Nil builds one on demand.
 	budgets budgetLister
+	// savingsPlans overrides the Savings Plans client. Nil builds one on demand.
+	savingsPlans savingsPlanLister
 	// accountID overrides STS when FINFOCUS_AWS_ACCOUNT_ID is empty.
 	accountID func(context.Context) (string, error)
 	// spotComparison answers EC2 instance projections with a Spot quote.
@@ -77,12 +80,13 @@ var (
 	_ pluginsdk.RecommendationsProvider      = (*Calculator)(nil)
 	_ pluginsdk.HistoricalCarbonProvider     = (*Calculator)(nil)
 	_ pluginsdk.BudgetsProvider              = (*Calculator)(nil)
+	_ pluginsdk.ContractCommitmentProvider   = (*Calculator)(nil)
 )
 
 // PluginName is the plugin's install name. Use it wherever the plugin states its name.
 const PluginName = "aws-ce"
 
-const supportedRPCs = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes"
+const supportedRPCs = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes,GetContractCommitments"
 
 // CalculatorOption configures a calculator before requests are served.
 type CalculatorOption func(*Calculator)
@@ -158,6 +162,7 @@ func (c *Calculator) GetPluginInfo(ctx context.Context, _ *pbc.GetPluginInfoRequ
 			pbc.PluginCapability_PLUGIN_CAPABILITY_RECOMMENDATIONS,
 			pbc.PluginCapability_PLUGIN_CAPABILITY_BATCH_COST,
 			pbc.PluginCapability_PLUGIN_CAPABILITY_RESOLVE_RESOURCE_TYPES,
+			pbc.PluginCapability_PLUGIN_CAPABILITY_CONTRACT_COMMITMENTS,
 		},
 		Settings: pluginSettings(),
 	}
@@ -435,7 +440,7 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 	if !perRequest && c.cache != nil {
 		if entry, ok := c.cache.getEntry(cacheKey); ok {
 			logger.Info().Int("ce_requests", 0).Msg("Cache hit for cost query")
-			return c.buildResponse(entry.Results, entry.ExpiresAt, req.GetBillingAccountId(), plan.resourceLevel)
+			return c.buildResponse(entry.Results, entry.ExpiresAt, req.GetBillingAccountId(), c.recordAccount(ctx, logger, req.GetBillingAccountId(), plan.accountID, entry.Results, perRequest), plan.resourceLevel)
 		}
 	}
 
@@ -470,7 +475,11 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 		return nil, mapCostError(resourceID, err)
 	}
 
-	costs, err := aggregateCosts(clientCosts)
+	aggregate := aggregateCosts
+	if plan.resourceLevel {
+		aggregate = aggregateCostsByDay
+	}
+	costs, err := aggregate(clientCosts)
 	if err != nil {
 		logger.Error().Err(err).Msg("Failed to aggregate costs")
 		return nil, mapCostError(resourceID, err)
@@ -493,7 +502,7 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 
 	logger.Info().Int("ce_requests", pages).Int("results_count", len(costs)).Msg("Retrieved costs from AWS")
 
-	return c.buildResponse(costs, expires, req.GetBillingAccountId(), plan.resourceLevel)
+	return c.buildResponse(costs, expires, req.GetBillingAccountId(), c.recordAccount(ctx, logger, req.GetBillingAccountId(), plan.accountID, costs, perRequest), plan.resourceLevel)
 }
 
 // fetchResourceRows queries resource-level costs. Lookups for the same account,
@@ -716,7 +725,7 @@ func statusWithDetail(code codes.Code, msg string, errorCode pbc.ErrorCode) erro
 	return detailed.Err()
 }
 
-func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billingAccountID string, resourceLevel bool) (*pbc.GetActualCostResponse, error) {
+func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billingAccountID, resourceAccountID string, resourceLevel bool) (*pbc.GetActualCostResponse, error) {
 	expiresAt := timestamppb.New(expires.UTC())
 	results := make([]*pbc.ActualCostResult, 0, len(costs))
 	for _, cost := range costs {
@@ -727,8 +736,17 @@ func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billing
 			unit = cost.UsageUnit
 		}
 		var focus *pbc.FocusCostRecord
-		if billingAccountID != "" {
-			cost.AccountID = billingAccountID
+		// A row that names its commitment carries a FOCUS record even when the
+		// caller sent no billing account, because contract_applied is the only
+		// place a host can read the commitment id from. The account then comes
+		// from the resource's own ARN. With no real account the row has no
+		// FOCUS record: an id is never invented.
+		account := billingAccountID
+		if account == "" && len(appliedCommitmentIDs(cost.ReservationARN, cost.SavingsPlanARN)) > 0 {
+			account = resourceAccountID
+		}
+		if account != "" {
+			cost.AccountID = account
 			cost.Lookback = "14_months"
 			if resourceLevel {
 				cost.Lookback = "14_days"
@@ -739,7 +757,12 @@ func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billing
 				return nil, status.Errorf(codes.Internal, "translating AWS costs to FOCUS: %v", err)
 			}
 		}
+		provenance := pbc.CostProvenance_COST_PROVENANCE_BILLED
+		if cost.Estimated {
+			provenance = pbc.CostProvenance_COST_PROVENANCE_ESTIMATED
+		}
 		results = append(results, &pbc.ActualCostResult{
+			Provenance:  provenance,
 			Timestamp:   timestamppb.New(cost.Timestamp.UTC()),
 			Cost:        cost.Amount,
 			UsageAmount: usage,
@@ -881,3 +904,35 @@ func actualCostIdentity(req *pbc.GetActualCostRequest) (string, string) {
 	}
 	return req.GetResourceId(), req.GetArn()
 }
+
+// recordAccount is the account a commitment row's FOCUS record names when the
+// caller sent no billing account: the account in the resource ARN, else the
+// plugin's own account (FINFOCUS_AWS_ACCOUNT_ID or STS). Host-supplied
+// credentials never use the plugin's account. It is empty when no real account
+// is found, and such a row then has no FOCUS record.
+func (c *Calculator) recordAccount(ctx context.Context, logger zerolog.Logger, billingAccountID, arnAccountID string, costs []CostEntry, perRequest bool) string {
+	if billingAccountID != "" || arnAccountID != "" || perRequest {
+		return arnAccountID
+	}
+	for _, cost := range costs {
+		if len(appliedCommitmentIDs(cost.ReservationARN, cost.SavingsPlanARN)) == 0 {
+			continue
+		}
+		account := os.Getenv(AccountIDEnv)
+		if account != "" && !accountIDPattern.MatchString(account) {
+			logger.Warn().Str("setting", AccountIDEnv).Msg("Setting is not a 12-digit AWS account id; commitment rows keep no FOCUS record")
+			return ""
+		}
+		if account == "" {
+			var err error
+			if account, err = c.lookupAccount(ctx); err != nil {
+				logger.Warn().Msg("No account found for commitment FOCUS records; rows keep no FOCUS record")
+				return ""
+			}
+		}
+		return account
+	}
+	return ""
+}
+
+var accountIDPattern = regexp.MustCompile(`^[0-9]{12}$`)
