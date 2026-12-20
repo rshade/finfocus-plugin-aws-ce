@@ -10,6 +10,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # Keep the lint range stable when main advances during a run.
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
 
       - name: Set up Node with mise
