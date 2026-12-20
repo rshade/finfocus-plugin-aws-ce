@@ -5,7 +5,7 @@
 
 `finfocus-plugin-aws-ce` (plugin name `aws-ce`) retrieves **actual AWS costs** from
 AWS Cost Explorer for [FinFocus](https://finfocus.dev/). It
-implements the `finfocus-spec` v0.8.0 protocol over gRPC.
+implements the `finfocus-spec` v0.8.6 protocol over gRPC.
 
 This plugin integrates [AWS Cost Explorer](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/)
 ([documentation](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html))
@@ -79,7 +79,8 @@ requirements.
 Some features also need a setting in the AWS management account:
 
 - **Resource costs** need resource-level data at daily granularity. It covers the
-  last 14 days.
+  last 14 days. An EC2 instance's root volume also needs `EC2 - Other` selected, or
+  all services.
 - **Rightsizing** must be enabled in Cost Management preferences.
 - **Savings Plans recommendations** must already exist in AWS. The plugin never asks
   AWS to generate them.

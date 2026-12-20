@@ -65,6 +65,14 @@ func (p *suiteProxy) GetRecommendations(ctx context.Context, req *pbc.GetRecomme
 	return p.client.GetRecommendations(ctx, req)
 }
 
+func (p *suiteProxy) BatchCost(ctx context.Context, req *pbc.BatchCostRequest) (*pbc.BatchCostResponse, error) {
+	return p.client.BatchCost(ctx, req)
+}
+
+func (p *suiteProxy) ResolveResourceTypes(ctx context.Context, req *pbc.ResolveResourceTypesRequest) (*pbc.ResolveResourceTypesResponse, error) {
+	return p.client.ResolveResourceTypes(ctx, req)
+}
+
 func TestOfficialStandardConformance(t *testing.T) {
 	const resourceID = "i-0123456789abcdef0"
 	var costs, reservations, savings, forecasts, budgets, recommendations, anomalies atomic.Int32

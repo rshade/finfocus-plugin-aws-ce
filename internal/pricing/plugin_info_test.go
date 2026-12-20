@@ -11,7 +11,7 @@ import (
 const (
 	pluginInfoName        = "aws-ce"
 	pluginInfoVersion     = "0.1.0"
-	pluginInfoSpecVersion = "v0.8.0"
+	pluginInfoSpecVersion = "v0.8.6"
 	pluginInfoRPCs        = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes,GetContractCommitments"
 )
 

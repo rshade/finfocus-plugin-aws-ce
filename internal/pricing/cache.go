@@ -204,7 +204,7 @@ func actualCostCacheKey(plan costQueryPlan, req *pbc.GetActualCostRequest) strin
 	// Validation precedes cache lookup, so this period is valid. The key uses
 	// the same dates as the API, including nanosecond rounding at midnight.
 	startDate, endDate, _ := client.CostExplorerPeriod(req.GetStart().AsTime(), req.GetEnd().AsTime())
-	return fmt.Sprintf("cost:%s:%s:%s:%s:%s:%s:%s:%s",
+	key := fmt.Sprintf("cost:%s:%s:%s:%s:%s:%s:%s:%s",
 		cacheVersion,
 		plan.cacheID,
 		plan.accountID,
@@ -214,6 +214,10 @@ func actualCostCacheKey(plan costQueryPlan, req *pbc.GetActualCostRequest) strin
 		group,
 		cacheMetric,
 	)
+	if plan.rootVolumeID != "" {
+		key += ":root:" + plan.rootVolumeID
+	}
+	return key
 }
 
 // actualCostTTL is 15 minutes when a row is estimated or the request still

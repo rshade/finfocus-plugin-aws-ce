@@ -16,7 +16,7 @@ metadata:
   createdat: null
   updatedat: null
 specification:
-  specversion: v0.8.0
+  specversion: v0.8.6
   supportedproviders:
     - aws
   supportedresources: {}
