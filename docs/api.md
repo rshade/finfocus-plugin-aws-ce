@@ -219,10 +219,11 @@ partitions, using `AmortizedCost` for commitments when available and
 Account and service totals aggregate the query period by service and commitment
 identity. They aren't one result per day. Resource-level queries (EC2 instances
 and other ARNs) return one result per UTC day for each resource group and
-commitment identity, so a host can read the bill day by day. To find the days AWS
-still estimates, read `estimated` in the result's
-[FOCUS record](#focus-records). A result without one doesn't carry that flag, so
-leaving out recent days by `timestamp` is only an approximation. The plugin sums decimal amounts before
+commitment identity, so a host can read the bill day by day. AWS sets
+`Estimated` to `true` for every day of an open month, complete days included, so
+`estimated` in the [FOCUS record](#focus-records) can't distinguish partial days
+from complete ones. A host should instead treat the newest days (for example,
+inside the last 48 hours) as still posting. The plugin sums decimal amounts before
 converting to protocol numbers. It rejects mixed currencies, missing amounts,
 and amounts it can't parse. Usage amounts and units remain unset because these
 queries can combine incompatible usage types.

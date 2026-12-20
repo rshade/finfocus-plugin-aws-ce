@@ -200,10 +200,11 @@ func TestBuildResponseNeverInventsABillingAccount(t *testing.T) {
 }
 
 func TestResourceLevelDayResultsSumToTheAggregatedAmountAndStayInsideTheirDay(t *testing.T) {
-	rows := []client.CostResult{
-		costRow("2026-12-12", "1.10", false),
-		costRow("2026-12-13", "2.20", false),
-		costRow("2026-12-14", "3.30", true),
+	rows := make([]client.CostResult, 0, 12)
+	for i := range 12 {
+		// Days 0-5 are closed-month (Estimated: false); days 6-11 are open-month (Estimated: true).
+		day := time.Date(2026, 12, 1+i, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+		rows = append(rows, costRow(day, "0.2496", i >= 6))
 	}
 	days, err := aggregateCostsByDay(rows)
 	require.NoError(t, err)
@@ -219,13 +220,15 @@ func TestResourceLevelDayResultsSumToTheAggregatedAmountAndStayInsideTheirDay(t 
 
 	resp, err := NewCalculator().buildResponse(days, time.Now().Add(time.Hour), focusAccounts{caller: "123456789012"}, ec2ResourcePlan(bareInstanceID, "123456789012"))
 	require.NoError(t, err)
-	require.Len(t, resp.GetResults(), 3)
+	require.Len(t, resp.GetResults(), 12)
 	for i, result := range resp.GetResults() {
-		dayStart := time.Date(2026, 12, 12+i, 0, 0, 0, 0, time.UTC)
+		dayStart := time.Date(2026, 12, 1+i, 0, 0, 0, 0, time.UTC)
 		record := result.GetFocusRecord()
+		require.NotNil(t, record)
 		assert.Equal(t, dayStart, result.GetTimestamp().AsTime())
 		assert.Equal(t, dayStart, record.GetChargePeriodStart().AsTime())
 		assert.Equal(t, dayStart.Add(24*time.Hour), record.GetChargePeriodEnd().AsTime())
+		assert.Equal(t, pbc.CostProvenance_COST_PROVENANCE_BILLED, result.GetProvenance())
 	}
 }
 
