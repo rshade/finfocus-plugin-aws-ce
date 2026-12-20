@@ -30,7 +30,7 @@ that launches it. `GetPluginInfo.settings` advertises the settings below.
 | `FINFOCUS_CORS_ALLOWED_ORIGINS` | Empty | Comma-separated browser origins. Empty allows none |
 | `FINFOCUS_CORS_ALLOW_CREDENTIALS` | `false` | Allow credentialed cross-origin requests with explicit origins |
 | `FINFOCUS_CORS_ALLOWED_HEADERS` | SDK defaults | Comma-separated allowed request headers |
-| `FINFOCUS_AWS_ACCOUNT_ID` | Empty | Budgets account id. Empty uses STS `GetCallerIdentity` |
+| `FINFOCUS_AWS_ACCOUNT_ID` | Empty | Budgets account id, and the billing account of [commitment rows](api.md#focus-records) when the request sends none. Empty uses STS `GetCallerIdentity` |
 
 ### Ports and command-line flags
 
