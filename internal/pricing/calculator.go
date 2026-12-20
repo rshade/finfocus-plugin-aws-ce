@@ -495,7 +495,7 @@ func (c *Calculator) billedActualCost(ctx context.Context, logger zerolog.Logger
 	}
 	if err != nil {
 		if needsRate && errors.Is(err, client.ErrNoCostData) {
-			return nil, resourceLookbackError()
+			return nil, resourceRateUnavailableError()
 		}
 		if errors.Is(err, client.ErrRateLimited) {
 			logger.Warn().Int("ce_requests", pages).Msg("Cost Explorer request limit reached")
@@ -528,7 +528,7 @@ func (c *Calculator) billedActualCost(ctx context.Context, logger zerolog.Logger
 	}
 	if len(costs) == 0 {
 		if needsRate {
-			return nil, resourceLookbackError()
+			return nil, resourceRateUnavailableError()
 		}
 		return nil, statusWithDetail(codes.NotFound, pluginsdk.NoDataError(resourceID).Error(), pbc.ErrorCode_ERROR_CODE_RESOURCE_NOT_FOUND)
 	}
@@ -819,6 +819,12 @@ func resourceLookbackError() error {
 	return statusWithDetail(codes.InvalidArgument, "resource-level cost data covers the last 14 days only", pbc.ErrorCode_ERROR_CODE_INVALID_TIME_RANGE)
 }
 
+func resourceRateUnavailableError() error {
+	return statusWithDetail(codes.InvalidArgument,
+		"cannot estimate earlier resource costs: the retained portion of the request has no completed day with billed data",
+		pbc.ErrorCode_ERROR_CODE_INVALID_TIME_RANGE)
+}
+
 // Count each billed date once, even when compute, volume and commitment
 // charges are separate rows. AWS marks open months Estimated, including
 // completed days, so only the UTC date determines eligibility.
@@ -833,7 +839,7 @@ func prependEstimates(resp *pbc.GetActualCostResponse, start, boundary, today ti
 		}
 	}
 	if len(days) == 0 {
-		return nil, resourceLookbackError()
+		return nil, resourceRateUnavailableError()
 	}
 	rate := total / float64(len(days))
 	var estimates []*pbc.ActualCostResult

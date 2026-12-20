@@ -492,5 +492,15 @@ func TestGetActualCostAcrossRetention(t *testing.T) {
 	empty, _ := newEmptyResourceCalc()
 	empty.now = calc.now
 	_, err := empty.GetActualCost(context.Background(), req)
-	assertInvalidArgument(t, err, "14 days")
+	const missingRate = "no completed day with billed data"
+	assertInvalidArgument(t, err, missingRate)
+
+	todayOnly, _ := cachedCalc(t, &mockCostExplorerAPI{GetCostAndUsageFunc: func(context.Context, *costexplorer.GetCostAndUsageInput, ...func(*costexplorer.Options)) (*costexplorer.GetCostAndUsageOutput, error) {
+		return &costexplorer.GetCostAndUsageOutput{ResultsByTime: []types.ResultByTime{
+			dayResult("2026-12-20", "2026-12-21", true, bareInstanceID, "0.5"),
+		}}, nil
+	}})
+	todayOnly.now = calc.now
+	_, err = todayOnly.GetActualCost(context.Background(), req)
+	assertInvalidArgument(t, err, missingRate)
 }
