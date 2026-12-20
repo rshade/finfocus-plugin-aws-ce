@@ -15,6 +15,7 @@ type CostEntry struct {
 	HasUsage         bool              `json:"has_usage,omitempty"`
 	Estimated        bool              `json:"estimated,omitempty"`
 	AccountID        string            `json:"account_id"`
+	SubAccountID     string            `json:"sub_account_id,omitempty"`
 	Region           string            `json:"region"`
 	AvailabilityZone string            `json:"availability_zone"`
 	Tags             map[string]string `json:"tags"`

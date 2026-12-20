@@ -127,7 +127,7 @@ func TestBuildResponseCommitmentRowsNameTheirCommitment(t *testing.T) {
 			if tc.usage > 0 {
 				entry.HasUsage, entry.UsageAmount, entry.UsageUnit = true, tc.usage, "Hrs"
 			}
-			resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), "", "123456789012", true)
+			resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), focusAccounts{plugin: "210987654321", resource: "123456789012"}, true)
 			require.NoError(t, err)
 			require.Len(t, resp.GetResults(), 1)
 			record := resp.GetResults()[0].GetFocusRecord()
@@ -139,7 +139,8 @@ func TestBuildResponseCommitmentRowsNameTheirCommitment(t *testing.T) {
 			require.NoError(t, pluginsdk.ValidateFocusRecord(record))
 			assert.Equal(t, tc.wantIDs, appliedIDs(t, record))
 			assert.Equal(t, "USD", record.GetBillingCurrency())
-			assert.Equal(t, "123456789012", record.GetBillingAccountId())
+			assert.Equal(t, "210987654321", record.GetBillingAccountId())
+			assert.Equal(t, "123456789012", record.GetSubAccountId())
 		})
 	}
 }
@@ -147,7 +148,7 @@ func TestBuildResponseCommitmentRowsNameTheirCommitment(t *testing.T) {
 func TestBuildResponseKeepsCallerBillingAccountOnCommitmentRows(t *testing.T) {
 	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
 	entry := CostEntry{Timestamp: day, PeriodEnd: day.Add(24 * time.Hour), Amount: 2.5, Currency: "USD", Service: "AmazonEC2", SavingsPlanARN: savingsPlanKey, HasUsage: true, UsageAmount: 24, UsageUnit: "Hrs"}
-	resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), "999999999999", "123456789012", false)
+	resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), focusAccounts{caller: "999999999999", plugin: "210987654321", resource: "123456789012"}, false)
 	require.NoError(t, err)
 	record := resp.GetResults()[0].GetFocusRecord()
 	assert.Equal(t, "999999999999", record.GetBillingAccountId())
@@ -182,7 +183,7 @@ func costRow(day, amount string, estimated bool) client.CostResult {
 func TestBuildResponseNeverInventsABillingAccount(t *testing.T) {
 	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
 	entry := CostEntry{Timestamp: day, PeriodEnd: day.Add(24 * time.Hour), Amount: 2.5, Currency: "USD", Service: "AmazonEC2", SavingsPlanARN: savingsPlanKey}
-	resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), "", "", true)
+	resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), focusAccounts{resource: "123456789012"}, true)
 	require.NoError(t, err)
 	assert.Nil(t, resp.GetResults()[0].GetFocusRecord())
 }
@@ -205,7 +206,7 @@ func TestResourceLevelDayResultsSumToTheAggregatedAmountAndStayInsideTheirDay(t 
 	}
 	assert.InDelta(t, merged[0].Amount, sum, 1e-9)
 
-	resp, err := NewCalculator().buildResponse(days, time.Now().Add(time.Hour), "123456789012", "", true)
+	resp, err := NewCalculator().buildResponse(days, time.Now().Add(time.Hour), focusAccounts{caller: "123456789012"}, true)
 	require.NoError(t, err)
 	require.Len(t, resp.GetResults(), 3)
 	for i, result := range resp.GetResults() {
@@ -246,22 +247,26 @@ func TestFocusRecordsNeverCarryAPlaceholderAccount(t *testing.T) {
 	_, err := focusFor(entry, false)
 	require.Error(t, err, "focusFor must refuse an empty account")
 
-	for _, tc := range []struct{ name, billing, arn string }{
-		{"caller account", "111111111111", ""},
-		{"arn account", "", "123456789012"},
-		{"neither", "", ""},
+	for _, tc := range []struct {
+		name     string
+		accounts focusAccounts
+		want     string
+	}{
+		{"caller account", focusAccounts{caller: "111111111111"}, "111111111111"},
+		{"plugin account", focusAccounts{plugin: "210987654321"}, "210987654321"},
+		{"arn account alone", focusAccounts{resource: "123456789012"}, ""},
+		{"none", focusAccounts{}, ""},
 	} {
-		resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), tc.billing, tc.arn, false)
+		resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), tc.accounts, false)
 		require.NoError(t, err, tc.name)
 		record := resp.GetResults()[0].GetFocusRecord()
-		if tc.billing == "" && tc.arn == "" {
+		if tc.want == "" {
 			assert.Nil(t, record, tc.name)
 			continue
 		}
 		require.NotNil(t, record, tc.name)
-		assert.NotEmpty(t, record.GetBillingAccountId(), tc.name)
-		assert.NotEqual(t, "unknown", record.GetBillingAccountId(), tc.name)
-		assert.NotEqual(t, "unknown", record.GetSubAccountId(), tc.name)
+		assert.Equal(t, tc.want, record.GetBillingAccountId(), tc.name)
+		assert.Empty(t, record.GetSubAccountId(), tc.name)
 		require.NoError(t, pluginsdk.ValidateFocusRecord(record), tc.name)
 	}
 }
@@ -276,18 +281,18 @@ func TestRecordAccountResolvesThePluginAccountOnlyForCommitmentRows(t *testing.T
 	log := zerolog.Nop()
 	ctx := context.Background()
 
-	assert.Equal(t, "210987654321", calc.recordAccount(ctx, log, "", "", commit, false))
+	assert.Equal(t, "210987654321", calc.recordAccount(ctx, log, "", commit, false))
 	assert.Equal(t, 1, calls)
-	assert.Empty(t, calc.recordAccount(ctx, log, "", "", plain, false))
-	assert.Equal(t, "123456789012", calc.recordAccount(ctx, log, "", "123456789012", commit, false))
-	assert.Empty(t, calc.recordAccount(ctx, log, "", "", commit, true), "host credentials never use the plugin account")
+	assert.Empty(t, calc.recordAccount(ctx, log, "", plain, false))
+	assert.Empty(t, calc.recordAccount(ctx, log, "999999999999", commit, false), "a caller account needs no lookup")
+	assert.Empty(t, calc.recordAccount(ctx, log, "", commit, true), "host credentials never use the plugin account")
 	assert.Equal(t, 1, calls)
 
 	calc.accountID = func(context.Context) (string, error) { return "", errors.New("sts down") }
-	assert.Empty(t, calc.recordAccount(ctx, log, "", "", commit, false))
+	assert.Empty(t, calc.recordAccount(ctx, log, "", commit, false))
 }
 
-func commitmentRPCCalc(t *testing.T) *Calculator {
+func commitmentRPCCalc(t *testing.T, groupKey string) *Calculator {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
@@ -302,9 +307,12 @@ func commitmentRPCCalc(t *testing.T) *Calculator {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"DimensionValues": values})
 		default:
+			var input costexplorer.GetCostAndUsageInput
+			_ = json.NewDecoder(r.Body).Decode(&input)
+			start, _ := time.Parse(time.DateOnly, *input.TimePeriod.Start)
 			metrics := map[string]any{"UnblendedCost": map[string]string{"Amount": "1.00", "Unit": "USD"}, "AmortizedCost": map[string]string{"Amount": "1.00", "Unit": "USD"}}
-			group := map[string]any{"Keys": []string{"AmazonEC2"}, "Metrics": metrics}
-			period := map[string]any{"TimePeriod": map[string]string{"Start": "2026-09-01", "End": "2026-09-02"}, "Groups": []map[string]any{group}}
+			group := map[string]any{"Keys": []string{groupKey}, "Metrics": metrics}
+			period := map[string]any{"TimePeriod": map[string]string{"Start": start.Format(time.DateOnly), "End": start.AddDate(0, 0, 1).Format(time.DateOnly)}, "Groups": []map[string]any{group}}
 			_ = json.NewEncoder(w).Encode(map[string]any{"ResultsByTime": []map[string]any{period}})
 		}
 	}))
@@ -333,17 +341,33 @@ func commitmentRecords(t *testing.T, calc *Calculator) []*pbc.FocusCostRecord {
 
 func TestGetActualCostCommitmentRowsTakeThePluginAccountWhenNoneIsSent(t *testing.T) {
 	t.Setenv(AccountIDEnv, "")
-	records := commitmentRecords(t, commitmentRPCCalc(t))
+	records := commitmentRecords(t, commitmentRPCCalc(t, "AmazonEC2"))
 	require.Len(t, records, 1, "only the commitment row has a FOCUS record")
 	assert.Equal(t, "210987654321", records[0].GetBillingAccountId())
 	assert.Equal(t, []string{savingsPlanKey}, appliedIDs(t, records[0]))
 	require.NoError(t, pluginsdk.ValidateFocusRecord(records[0]))
 
 	t.Setenv(AccountIDEnv, "111122223333")
-	records = commitmentRecords(t, commitmentRPCCalc(t))
+	records = commitmentRecords(t, commitmentRPCCalc(t, "AmazonEC2"))
 	require.Len(t, records, 1)
 	assert.Equal(t, "111122223333", records[0].GetBillingAccountId(), "the configured account wins over STS")
 
 	t.Setenv(AccountIDEnv, "unknown")
-	assert.Empty(t, commitmentRecords(t, commitmentRPCCalc(t)), "a malformed configured account is reported, not used")
+	assert.Empty(t, commitmentRecords(t, commitmentRPCCalc(t, "AmazonEC2")), "a malformed configured account is reported, not used")
+}
+
+func TestGetActualCostLinkedAccountARNIsTheSubAccountNotTheBillingAccount(t *testing.T) {
+	t.Setenv(AccountIDEnv, "")
+	start, end := recentCostWindow()
+	arn := "arn:aws:ec2:us-east-1:123456789012:instance/" + bareInstanceID
+
+	resp, err := commitmentRPCCalc(t, bareInstanceID).GetActualCost(context.Background(), costRequest(bareInstanceID, arn, start, end, nil))
+	require.NoError(t, err)
+	require.NotEmpty(t, resp.GetResults())
+	record := resp.GetResults()[0].GetFocusRecord()
+	require.NotNil(t, record)
+	assert.Equal(t, "210987654321", record.GetBillingAccountId())
+	assert.Equal(t, "123456789012", record.GetSubAccountId())
+	assert.Equal(t, []string{savingsPlanKey}, appliedIDs(t, record))
+	require.NoError(t, pluginsdk.ValidateFocusRecord(record))
 }

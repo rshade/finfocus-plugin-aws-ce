@@ -250,9 +250,10 @@ Each `ActualCostResult` contains:
 ### FOCUS records
 
 The plugin uses the SDK's FOCUS 1.2 builder and copies `billing_account_id`
-verbatim. It doesn't discover or invent a billing account. Without that field,
-costs still return but currency and other FOCUS metadata aren't available as
-separate top-level result fields. With FOCUS output, currency appears in
+verbatim. When it's absent, the plugin can discover its own account through STS
+for rows that name a commitment, as described below. It never invents an account.
+Rows without a FOCUS record still return costs, but currency and other FOCUS
+metadata aren't available as separate top-level result fields. With FOCUS output, currency appears in
 `focus_record.billing_currency`.
 
 FOCUS records retain EC2 resource identity separately from service identity.
@@ -279,11 +280,16 @@ Savings Plan ARN that Cost Explorer reports, so it matches the id
 `GetContractCommitments` returns for a Savings Plan. This holds for usage rows
 too, which keep `commitment_discount_id` unset. A row grouped under both a
 reservation and a Savings Plan can't split its amount, so it lists both ids with
-no applied cost. When the caller sends no `billing_account_id`, a row that names a
-commitment takes the account from the resource's own ARN, else the plugin's own account
-(`FINFOCUS_AWS_ACCOUNT_ID`, which must be 12 digits, or STS `GetCallerIdentity`). Calls with host-supplied
-credentials never use the plugin's account. A row with no real account has no
-FOCUS record, because the plugin never invents one.
+no applied cost.
+
+When the caller sends no `billing_account_id`, a row that names a commitment
+takes the plugin's own account as its billing account:
+`FINFOCUS_AWS_ACCOUNT_ID`, which must be 12 digits, or STS `GetCallerIdentity`.
+The account in the resource's ARN owns the resource and can be a linked account,
+so it's reported as `sub_account_id`. If the plugin runs with a linked account's
+credentials, send the payer as `billing_account_id` or set
+`FINFOCUS_AWS_ACCOUNT_ID`. Calls with host-supplied credentials never use the
+plugin's account. A row with no billing account has no FOCUS record.
 
 There is no response-level metadata map. A FOCUS translation failure returns an
 error instead of an incomplete successful record.

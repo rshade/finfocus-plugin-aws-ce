@@ -256,6 +256,9 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 		WithExtension("data_source", "AWS Cost Explorer").
 		WithExtension("granularity", "DAILY").
 		WithExtension("lookback", entry.Lookback)
+	if entry.SubAccountID != "" {
+		builder = builder.WithSubAccount(entry.SubAccountID, entry.SubAccountID)
+	}
 	if resourceLevel {
 		builder = builder.WithResource(entry.Service, "", "aws:ec2/instance:Instance")
 	}

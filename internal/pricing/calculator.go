@@ -436,11 +436,16 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 		return nil, status.Errorf(codes.Internal, "client initialization failed: %v", err)
 	}
 
+	accountsFor := func(costs []CostEntry) focusAccounts {
+		caller := req.GetBillingAccountId()
+		return focusAccounts{caller: caller, plugin: c.recordAccount(ctx, logger, caller, costs, perRequest), resource: plan.accountID}
+	}
+
 	cacheKey := c.cacheScope + ":" + actualCostCacheKey(plan, req)
 	if !perRequest && c.cache != nil {
 		if entry, ok := c.cache.getEntry(cacheKey); ok {
 			logger.Info().Int("ce_requests", 0).Msg("Cache hit for cost query")
-			return c.buildResponse(entry.Results, entry.ExpiresAt, req.GetBillingAccountId(), c.recordAccount(ctx, logger, req.GetBillingAccountId(), plan.accountID, entry.Results, perRequest), plan.resourceLevel)
+			return c.buildResponse(entry.Results, entry.ExpiresAt, accountsFor(entry.Results), plan.resourceLevel)
 		}
 	}
 
@@ -502,7 +507,7 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 
 	logger.Info().Int("ce_requests", pages).Int("results_count", len(costs)).Msg("Retrieved costs from AWS")
 
-	return c.buildResponse(costs, expires, req.GetBillingAccountId(), c.recordAccount(ctx, logger, req.GetBillingAccountId(), plan.accountID, costs, perRequest), plan.resourceLevel)
+	return c.buildResponse(costs, expires, accountsFor(costs), plan.resourceLevel)
 }
 
 // fetchResourceRows queries resource-level costs. Lookups for the same account,
@@ -725,7 +730,15 @@ func statusWithDetail(code codes.Code, msg string, errorCode pbc.ErrorCode) erro
 	return detailed.Err()
 }
 
-func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billingAccountID, resourceAccountID string, resourceLevel bool) (*pbc.GetActualCostResponse, error) {
+// focusAccounts are the accounts a FOCUS record can name. The resource account
+// owns the resource and can be a linked account, so it is never the billing account.
+type focusAccounts struct {
+	caller   string
+	plugin   string
+	resource string
+}
+
+func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, accounts focusAccounts, resourceLevel bool) (*pbc.GetActualCostResponse, error) {
 	expiresAt := timestamppb.New(expires.UTC())
 	results := make([]*pbc.ActualCostResult, 0, len(costs))
 	for _, cost := range costs {
@@ -738,12 +751,14 @@ func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billing
 		var focus *pbc.FocusCostRecord
 		// A row that names its commitment carries a FOCUS record even when the
 		// caller sent no billing account, because contract_applied is the only
-		// place a host can read the commitment id from. The account then comes
-		// from the resource's own ARN. With no real account the row has no
-		// FOCUS record: an id is never invented.
-		account := billingAccountID
+		// place a host can read the commitment id from. The billing account is
+		// then the plugin's own, and the account in the resource ARN is the sub
+		// account. With no real billing account the row has no FOCUS record: an
+		// id is never invented.
+		account := accounts.caller
 		if account == "" && len(appliedCommitmentIDs(cost.ReservationARN, cost.SavingsPlanARN)) > 0 {
-			account = resourceAccountID
+			account = accounts.plugin
+			cost.SubAccountID = accounts.resource
 		}
 		if account != "" {
 			cost.AccountID = account
@@ -905,14 +920,13 @@ func actualCostIdentity(req *pbc.GetActualCostRequest) (string, string) {
 	return req.GetResourceId(), req.GetArn()
 }
 
-// recordAccount is the account a commitment row's FOCUS record names when the
-// caller sent no billing account: the account in the resource ARN, else the
-// plugin's own account (FINFOCUS_AWS_ACCOUNT_ID or STS). Host-supplied
-// credentials never use the plugin's account. It is empty when no real account
-// is found, and such a row then has no FOCUS record.
-func (c *Calculator) recordAccount(ctx context.Context, logger zerolog.Logger, billingAccountID, arnAccountID string, costs []CostEntry, perRequest bool) string {
-	if billingAccountID != "" || arnAccountID != "" || perRequest {
-		return arnAccountID
+// recordAccount is the billing account a commitment row's FOCUS record names
+// when the caller sent none: the plugin's own account (FINFOCUS_AWS_ACCOUNT_ID
+// or STS). Host-supplied credentials never use the plugin's account. It is empty
+// when no real account is found, and such a row then has no FOCUS record.
+func (c *Calculator) recordAccount(ctx context.Context, logger zerolog.Logger, billingAccountID string, costs []CostEntry, perRequest bool) string {
+	if billingAccountID != "" || perRequest {
+		return ""
 	}
 	for _, cost := range costs {
 		if len(appliedCommitmentIDs(cost.ReservationARN, cost.SavingsPlanARN)) == 0 {
