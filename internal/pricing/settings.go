@@ -134,7 +134,7 @@ func pluginSettings() []*pbc.PluginSetting {
 			Key:         "aws_account_id",
 			Env:         AccountIDEnv,
 			Type:        pbc.PluginSettingType_PLUGIN_SETTING_TYPE_STRING,
-			Description: "AWS account for Budgets. Empty uses STS GetCallerIdentity.",
+			Description: "AWS account for Budgets, and the billing account of commitment rows when the request sends none. Empty uses STS GetCallerIdentity.",
 		},
 	}
 }

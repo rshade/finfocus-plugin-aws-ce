@@ -6,8 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/rshade/finfocus-plugin-aws-ce/internal/client"
 	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
+	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -67,6 +71,43 @@ func TestActualCostRejectsInvalidFocusInput(t *testing.T) {
 			if !strings.Contains(status.Convert(err).Message(), "FOCUS") {
 				t.Fatalf("missing translation error context: %v", err)
 			}
+		})
+	}
+}
+
+func TestFocusRecordDescribesTheQueriedResource(t *testing.T) {
+	const functionARN = "arn:aws:lambda:us-east-1:123456789012:function:web"
+	start, end := recentCostWindow()
+	for _, tc := range []struct {
+		name         string
+		arn          string
+		resourceType string
+		wantService  string
+		wantType     string
+	}{
+		{name: "EC2 instance", arn: resourceQueryEC2ARN, wantService: "Amazon Elastic Compute Cloud - Compute", wantType: "aws:ec2/instance:Instance"},
+		{name: "EBS volume", arn: "arn:aws:ec2:us-east-1:123456789012:volume/" + stackVolumeID, wantService: "EC2 - Other", wantType: "aws:ebs/volume:Volume"},
+		{name: "Lambda function", arn: functionARN, resourceType: "aws:lambda/function:Function", wantService: "AWS Lambda", wantType: "aws:lambda/function:Function"},
+		{name: "Lambda function without a type", arn: functionARN, wantService: "AWS Lambda"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calc := NewCalculator()
+			req := costRequest("", tc.arn, start, end, nil)
+			if tc.resourceType != "" {
+				req.Resource = &pbc.ResourceDescriptor{Provider: "aws", ResourceType: tc.resourceType}
+			}
+			plan, err := calc.planCostQuery(zerolog.Nop(), req)
+			require.NoError(t, err)
+
+			entry := CostEntry{Timestamp: start, PeriodEnd: end, Amount: 2.5, Currency: "USD", Service: plan.resourceID, SavingsPlanARN: savingsPlanKey}
+			resp, err := calc.buildResponse([]CostEntry{entry}, end, focusAccounts{plugin: "210987654321", resource: plan.accountID}, plan)
+			require.NoError(t, err)
+
+			record := resp.GetResults()[0].GetFocusRecord()
+			require.NoError(t, pluginsdk.ValidateFocusRecord(record))
+			assert.Equal(t, tc.wantService, record.GetServiceName())
+			assert.Equal(t, tc.wantType, record.GetResourceType())
+			assert.Equal(t, plan.resourceID, record.GetResourceId())
 		})
 	}
 }

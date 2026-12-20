@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +56,8 @@ type Calculator struct {
 	typeRegistry *pluginsdk.TypeRegistry
 	// budgets overrides the AWS Budgets client. Nil builds one on demand.
 	budgets budgetLister
+	// savingsPlans overrides the Savings Plans client. Nil builds one on demand.
+	savingsPlans savingsPlanLister
 	// accountID overrides STS when FINFOCUS_AWS_ACCOUNT_ID is empty.
 	accountID func(context.Context) (string, error)
 	// spotComparison answers EC2 instance projections with a Spot quote.
@@ -77,12 +81,13 @@ var (
 	_ pluginsdk.RecommendationsProvider      = (*Calculator)(nil)
 	_ pluginsdk.HistoricalCarbonProvider     = (*Calculator)(nil)
 	_ pluginsdk.BudgetsProvider              = (*Calculator)(nil)
+	_ pluginsdk.ContractCommitmentProvider   = (*Calculator)(nil)
 )
 
 // PluginName is the plugin's install name. Use it wherever the plugin states its name.
 const PluginName = "aws-ce"
 
-const supportedRPCs = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes"
+const supportedRPCs = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes,GetContractCommitments"
 
 // CalculatorOption configures a calculator before requests are served.
 type CalculatorOption func(*Calculator)
@@ -158,6 +163,7 @@ func (c *Calculator) GetPluginInfo(ctx context.Context, _ *pbc.GetPluginInfoRequ
 			pbc.PluginCapability_PLUGIN_CAPABILITY_RECOMMENDATIONS,
 			pbc.PluginCapability_PLUGIN_CAPABILITY_BATCH_COST,
 			pbc.PluginCapability_PLUGIN_CAPABILITY_RESOLVE_RESOURCE_TYPES,
+			pbc.PluginCapability_PLUGIN_CAPABILITY_CONTRACT_COMMITMENTS,
 		},
 		Settings: pluginSettings(),
 	}
@@ -415,7 +421,7 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 	if err != nil {
 		return nil, err
 	}
-	if err := validateCostLookback(plan, startTime); err != nil {
+	if err := validateCostLookback(plan, startTime, c.currentTime()); err != nil {
 		logger.Error().Time("start", startTime).Err(err).Msg("Date range exceeds AWS limits")
 		return nil, err
 	}
@@ -431,11 +437,22 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 		return nil, status.Errorf(codes.Internal, "client initialization failed: %v", err)
 	}
 
+	accounts := focusAccounts{caller: req.GetBillingAccountId(), resource: plan.accountID}
+
 	cacheKey := c.cacheScope + ":" + actualCostCacheKey(plan, req)
 	if !perRequest && c.cache != nil {
-		if entry, ok := c.cache.getEntry(cacheKey); ok {
+		entry, ok := c.cache.getEntry(cacheKey)
+		// The account that read these rows can't be established now, so a
+		// commitment row that needs it is fetched again.
+		if ok && accounts.caller == "" && entry.PluginAccount == nil && namesCommitment(entry.Results) {
+			ok = false
+		}
+		if ok {
 			logger.Info().Int("ce_requests", 0).Msg("Cache hit for cost query")
-			return c.buildResponse(entry.Results, entry.ExpiresAt, req.GetBillingAccountId(), plan.resourceLevel)
+			if entry.PluginAccount != nil {
+				accounts.plugin = *entry.PluginAccount
+			}
+			return c.buildResponse(entry.Results, entry.ExpiresAt, accounts, plan)
 		}
 	}
 
@@ -470,7 +487,11 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 		return nil, mapCostError(resourceID, err)
 	}
 
-	costs, err := aggregateCosts(clientCosts)
+	aggregate := aggregateCosts
+	if plan.resourceLevel {
+		aggregate = aggregateCostsByDay
+	}
+	costs, err := aggregate(clientCosts)
 	if err != nil {
 		logger.Error().Err(err).Msg("Failed to aggregate costs")
 		return nil, mapCostError(resourceID, err)
@@ -480,9 +501,17 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 	}
 
 	ttl := actualCostTTL(endTime, costs, time.Now().UTC())
+	accounts.plugin, err = c.recordAccount(ctx, logger, ce, accounts.caller, costs, perRequest)
+	if err != nil {
+		ttl = min(ttl, recentCostTTL)
+	}
 	expires := time.Now().UTC().Add(ttl)
 	if !perRequest && c.cache != nil {
-		stored, cacheErr := c.cache.SetWithTTL(cacheKey, costs, ttl)
+		var pluginAccount *string
+		if accounts.caller == "" {
+			pluginAccount = &accounts.plugin
+		}
+		stored, cacheErr := c.cache.SetWithTTL(cacheKey, costs, pluginAccount, ttl)
 		if cacheErr != nil {
 			logger.Warn().Err(cacheErr).Msg("Failed to cache results")
 		}
@@ -493,7 +522,7 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 
 	logger.Info().Int("ce_requests", pages).Int("results_count", len(costs)).Msg("Retrieved costs from AWS")
 
-	return c.buildResponse(costs, expires, req.GetBillingAccountId(), plan.resourceLevel)
+	return c.buildResponse(costs, expires, accounts, plan)
 }
 
 // fetchResourceRows queries resource-level costs. Lookups for the same account,
@@ -520,6 +549,7 @@ type costQueryPlan struct {
 	accountID     string
 	cacheID       string
 	serviceName   string
+	resourceType  string // Pulumi type token; empty when the caller sent none
 }
 
 // ec2InstanceIDPattern is an EC2 instance id: 8 to 17 lowercase hex characters.
@@ -595,6 +625,7 @@ func (c *Calculator) planCostQuery(logger zerolog.Logger, req *pbc.GetActualCost
 		accountID:     parsed.AccountID,
 		cacheID:       parsed.Service + ":" + bare,
 		serviceName:   service,
+		resourceType:  req.GetResource().GetResourceType(),
 	}, nil
 }
 
@@ -607,6 +638,7 @@ func ec2ResourcePlan(instanceID, accountID string) costQueryPlan {
 		accountID:     accountID,
 		cacheID:       instanceID,
 		serviceName:   service,
+		resourceType:  "aws:ec2/instance:Instance",
 	}
 }
 
@@ -624,6 +656,7 @@ func ebsVolumePlan(volumeID, accountID string) costQueryPlan {
 		accountID:     accountID,
 		cacheID:       volumeID,
 		serviceName:   ebsVolumeServiceName,
+		resourceType:  "aws:ebs/volume:Volume",
 	}
 }
 
@@ -643,10 +676,11 @@ func ec2InstanceID(resource string) (string, bool) {
 	return "", false
 }
 
-func validateCostLookback(plan costQueryPlan, start time.Time) error {
-	now := time.Now().UTC()
+func validateCostLookback(plan costQueryPlan, start, now time.Time) error {
+	now = now.UTC()
 	if plan.resourceLevel {
-		if start.Before(now.AddDate(0, 0, -14)) {
+		// Cost Explorer keeps whole UTC days, so the limit is a midnight.
+		if start.Before(now.Truncate(24*time.Hour).AddDate(0, 0, -14)) {
 			return statusWithDetail(
 				codes.InvalidArgument,
 				"resource-level cost data covers the last 14 days only",
@@ -716,7 +750,15 @@ func statusWithDetail(code codes.Code, msg string, errorCode pbc.ErrorCode) erro
 	return detailed.Err()
 }
 
-func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billingAccountID string, resourceLevel bool) (*pbc.GetActualCostResponse, error) {
+// focusAccounts are the accounts a FOCUS record can name. The resource account
+// owns the resource and can be a linked account, so it is never the billing account.
+type focusAccounts struct {
+	caller   string
+	plugin   string
+	resource string
+}
+
+func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, accounts focusAccounts, plan costQueryPlan) (*pbc.GetActualCostResponse, error) {
 	expiresAt := timestamppb.New(expires.UTC())
 	results := make([]*pbc.ActualCostResult, 0, len(costs))
 	for _, cost := range costs {
@@ -727,19 +769,30 @@ func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, billing
 			unit = cost.UsageUnit
 		}
 		var focus *pbc.FocusCostRecord
-		if billingAccountID != "" {
-			cost.AccountID = billingAccountID
+		// A row that names its commitment carries a FOCUS record even when the
+		// caller sent no billing account, because contract_applied is the only
+		// place a host can read the commitment id from. The billing account is
+		// then the plugin's own. With no real billing account the row has no
+		// FOCUS record: an id is never invented.
+		account := accounts.caller
+		if account == "" && len(appliedCommitmentIDs(cost.ReservationARN, cost.SavingsPlanARN)) > 0 {
+			account = accounts.plugin
+		}
+		if account != "" {
+			cost.AccountID = account
+			cost.SubAccountID = accounts.resource
 			cost.Lookback = "14_months"
-			if resourceLevel {
+			if plan.resourceLevel {
 				cost.Lookback = "14_days"
 			}
 			var err error
-			focus, err = focusFor(cost, resourceLevel)
+			focus, err = focusFor(cost, plan)
 			if err != nil {
 				return nil, status.Errorf(codes.Internal, "translating AWS costs to FOCUS: %v", err)
 			}
 		}
 		results = append(results, &pbc.ActualCostResult{
+			Provenance:  pbc.CostProvenance_COST_PROVENANCE_BILLED,
 			Timestamp:   timestamppb.New(cost.Timestamp.UTC()),
 			Cost:        cost.Amount,
 			UsageAmount: usage,
@@ -881,3 +934,40 @@ func actualCostIdentity(req *pbc.GetActualCostRequest) (string, string) {
 	}
 	return req.GetResourceId(), req.GetArn()
 }
+
+// recordAccount is the billing account a commitment row's FOCUS record names
+// when the caller sent none: the plugin's own account (FINFOCUS_AWS_ACCOUNT_ID
+// or STS with the credentials of ce, the client that read costs). Host-supplied
+// credentials never use the plugin's account. It is empty when no real account
+// is found, and such a row then has no FOCUS record. The error is a failed
+// lookup, which is worth trying again.
+func (c *Calculator) recordAccount(ctx context.Context, logger zerolog.Logger, ce *client.Client, billingAccountID string, costs []CostEntry, perRequest bool) (string, error) {
+	if billingAccountID != "" || perRequest || !namesCommitment(costs) {
+		return "", nil
+	}
+	if account := os.Getenv(AccountIDEnv); account != "" {
+		if !accountIDPattern.MatchString(account) {
+			logger.Warn().Str("setting", AccountIDEnv).Msg("Setting is not a 12-digit AWS account id; commitment rows keep no FOCUS record")
+			return "", nil
+		}
+		return account, nil
+	}
+	lookup := ce.CallerAccountID
+	if c.accountID != nil {
+		lookup = c.accountID
+	}
+	account, err := lookup(ctx)
+	if err != nil {
+		logger.Warn().Msg("No account found for commitment FOCUS records; rows keep no FOCUS record")
+		return "", err
+	}
+	return account, nil
+}
+
+func namesCommitment(costs []CostEntry) bool {
+	return slices.ContainsFunc(costs, func(cost CostEntry) bool {
+		return len(appliedCommitmentIDs(cost.ReservationARN, cost.SavingsPlanARN)) > 0
+	})
+}
+
+var accountIDPattern = regexp.MustCompile(`^[0-9]{12}$`)

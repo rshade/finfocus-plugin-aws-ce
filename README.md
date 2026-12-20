@@ -68,6 +68,7 @@ requirements.
 | Projected costs | `ce:GetCostForecast`, `ce:GetCostAndUsage` |
 | Spot comparison and Spot recommendations | `ec2:DescribeSpotPriceHistory`, `pricing:GetProducts` |
 | Budgets | `budgets:ViewBudget` |
+| Contract commitments | `savingsplans:DescribeSavingsPlans` |
 | Anomalies | `ce:GetAnomalies` |
 | Rightsizing | `ce:GetRightsizingRecommendation` |
 | Savings Plans recommendations | `ce:GetSavingsPlansPurchaseRecommendation` |
@@ -103,11 +104,11 @@ interactions.
 | `FINFOCUS_AWS_CE_MAX_BATCH_SIZE` | Largest batch, 1 to 1000 | `100` |
 | `FINFOCUS_AWS_CE_BATCH_WORKERS` | Concurrent batch workers, 1 to 50 | `50` |
 | `FINFOCUS_AWS_CE_BATCH_WINDOW_MS` | How long resource lookups wait to share one query. `0` queries each alone | `50` |
-| `FINFOCUS_AWS_CE_MAX_REQUESTS_PER_MINUTE` | Cost Explorer and Budgets request budget per minute | Unlimited |
+| `FINFOCUS_AWS_CE_MAX_REQUESTS_PER_MINUTE` | Cost Explorer, Budgets, and Savings Plans request budget per minute | Unlimited |
 | `FINFOCUS_AWS_CE_MAX_WAIT_SECONDS` | Longest a request queues for the budget or a throttle cooldown. `0` fails at once | `90` |
 | `FINFOCUS_AWS_CARBON_ENABLED` | Enable historical aggregate emissions discovery; restart to apply | `false` |
 | `FINFOCUS_AWS_CE_SPOT_COMPARISON` | `true` answers EC2 instance projections with a Spot quote and adds move-to-Spot recommendations for target instances | `false` |
-| `FINFOCUS_AWS_ACCOUNT_ID` | Account for Budgets. Empty uses STS `GetCallerIdentity` | Empty |
+| `FINFOCUS_AWS_ACCOUNT_ID` | Account for Budgets and the billing account of commitment rows. Empty uses STS `GetCallerIdentity` | Empty |
 | `FINFOCUS_HEALTH_ENDPOINT` | Serve `/healthz` on the plugin port. Also turns on Connect | `false` |
 | `FINFOCUS_WEB_ENABLED` | Serve Connect and gRPC-Web beside gRPC | `false` |
 | `FINFOCUS_CORS_ALLOWED_ORIGINS` | Comma-separated browser origins. Empty allows none | Empty |

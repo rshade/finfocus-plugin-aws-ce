@@ -1,6 +1,8 @@
 package pricing
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -78,6 +80,16 @@ func ratDecimal(r *big.Rat) string {
 }
 
 func aggregateCosts(rows []client.CostResult) ([]CostEntry, error) {
+	return aggregateCostRows(rows, false)
+}
+
+// aggregateCostsByDay keeps each UTC day of a group as its own entry, so a host
+// can read the bill day by day and drop the days Cost Explorer still estimates.
+func aggregateCostsByDay(rows []client.CostResult) ([]CostEntry, error) {
+	return aggregateCostRows(rows, true)
+}
+
+func aggregateCostRows(rows []client.CostResult, perDay bool) ([]CostEntry, error) {
 	type acc struct {
 		entry        CostEntry
 		cost         *big.Rat
@@ -99,6 +111,9 @@ func aggregateCosts(rows []client.CostResult) ([]CostEntry, error) {
 			}
 		}
 		key := costMergeKey(row)
+		if perDay {
+			key += "\x00" + row.StartDate.UTC().Format(time.DateOnly)
+		}
 		a, ok := byKey[key]
 		if !ok {
 			a = &acc{entry: CostEntry{
@@ -169,7 +184,7 @@ func costMergeKey(row client.CostResult) string {
 	return row.ServiceName + "\x00" + row.ReservationARN + "\x00" + row.SavingsPlanARN
 }
 
-func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error) {
+func focusFor(entry CostEntry, plan costQueryPlan) (*pbc.FocusCostRecord, error) {
 	start := entry.Timestamp.UTC()
 	end := entry.PeriodEnd.UTC()
 	if !end.After(start) {
@@ -177,7 +192,7 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 	}
 	account := entry.AccountID
 	if account == "" {
-		account = "unknown"
+		return nil, errors.New("no billing account to build a FOCUS record")
 	}
 	// A zero UsageQuantity is not a usage charge. FR-003 keys off this category.
 	usageCharge := entry.HasUsage && entry.UsageAmount > 0
@@ -196,11 +211,11 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 	ri := entry.ReservationARN
 	sp := entry.SavingsPlanARN
 	serviceName := entry.Service
-	if resourceLevel {
+	if plan.resourceLevel {
 		if serviceName == "" {
-			return nil, fmt.Errorf("missing EC2 resource group identity")
+			return nil, errors.New("missing resource group identity")
 		}
-		serviceName = "Amazon Elastic Compute Cloud - Compute"
+		serviceName = plan.serviceName
 	}
 	if serviceName == "" && (ri != "" || sp != "") {
 		serviceName = "unknown"
@@ -241,8 +256,11 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 		WithExtension("data_source", "AWS Cost Explorer").
 		WithExtension("granularity", "DAILY").
 		WithExtension("lookback", entry.Lookback)
-	if resourceLevel {
-		builder = builder.WithResource(entry.Service, "", "aws:ec2/instance:Instance")
+	if entry.SubAccountID != "" {
+		builder = builder.WithSubAccount(entry.SubAccountID, entry.SubAccountID)
+	}
+	if plan.resourceLevel {
+		builder = builder.WithResource(entry.Service, "", plan.resourceType)
 	}
 	if commitmentID != "" {
 		builder = builder.WithCommitmentDiscount(
@@ -250,6 +268,13 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 			commitmentID,
 			"",
 		)
+	}
+	if ids := appliedCommitmentIDs(ri, sp); len(ids) > 0 {
+		applied, err := contractAppliedFor(ids, entry.Amount)
+		if err != nil {
+			return nil, fmt.Errorf("formatting contract applied: %w", err)
+		}
+		builder = builder.WithContractAppliedObject(applied)
 	}
 	if copyRawIDs {
 		if ri != "" {
@@ -270,4 +295,39 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 		record.CommitmentDiscountType = commitmentType
 	}
 	return record, nil
+}
+
+// appliedCommitmentIDs lists the commitments a row is billed under, for contract_applied.
+func appliedCommitmentIDs(reservation, savingsPlan string) []string {
+	var ids []string
+	if reservation != "" {
+		ids = append(ids, reservation)
+	}
+	if savingsPlan != "" {
+		ids = append(ids, savingsPlan)
+	}
+	return ids
+}
+
+// contractAppliedFor writes the FOCUS 1.4 ContractAppliedObject. One commitment
+// takes the whole row amount as its applied cost. A row under several cannot
+// say how its amount splits, so each element names only its commitment.
+func contractAppliedFor(ids []string, amount float64) (string, error) {
+	if len(ids) == 1 {
+		return pluginsdk.FormatContractApplied([]pluginsdk.ContractAppliedElement{{
+			ContractID: ids[0], CommitmentID: ids[0], AppliedCost: &amount,
+		}})
+	}
+	type element struct {
+		ContractID           string `json:"ContractId"`
+		ContractCommitmentID string `json:"ContractCommitmentId"`
+	}
+	document := struct {
+		Elements []element `json:"Elements"`
+	}{}
+	for _, id := range ids {
+		document.Elements = append(document.Elements, element{ContractID: id, ContractCommitmentID: id})
+	}
+	raw, err := json.Marshal(document)
+	return string(raw), err
 }

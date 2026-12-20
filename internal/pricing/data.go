@@ -15,6 +15,7 @@ type CostEntry struct {
 	HasUsage         bool              `json:"has_usage,omitempty"`
 	Estimated        bool              `json:"estimated,omitempty"`
 	AccountID        string            `json:"account_id"`
+	SubAccountID     string            `json:"sub_account_id,omitempty"`
 	Region           string            `json:"region"`
 	AvailabilityZone string            `json:"availability_zone"`
 	Tags             map[string]string `json:"tags"`
@@ -31,4 +32,8 @@ type CacheEntry struct {
 	CreatedAt time.Time   `json:"created_at"`
 	ExpiresAt time.Time   `json:"expires_at"`
 	FilePath  string      `json:"-"` // Not serialized
+	// PluginAccount is the account whose credentials read Results, empty when no
+	// row needed it or the lookup failed. Nil means the request named its own
+	// payer, so the account was never looked up.
+	PluginAccount *string `json:"plugin_account,omitempty"`
 }

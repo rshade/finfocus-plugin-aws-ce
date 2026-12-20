@@ -28,6 +28,8 @@ github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16 h1:x0qO3JZt
 github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16/go.mod h1:8lRrVGhop7/iHvI4dXzEbar88aruEv1dMSdzoC+noQ0=
 github.com/aws/aws-sdk-go-v2/service/pricing v1.51.10 h1:dTdW2tXDa8K761/DUv3JKKKVVRYM/dstf6EP/mcQdmI=
 github.com/aws/aws-sdk-go-v2/service/pricing v1.51.10/go.mod h1:dHdL7im0s44k9UwIbhawtDOgA5ylsaJcf7YQOVJFbCk=
+github.com/aws/aws-sdk-go-v2/service/savingsplans v1.42.0 h1:l1cucO1QRZBs8lhulGyRXQCegt1fQHCWJ4mo9pgkFao=
+github.com/aws/aws-sdk-go-v2/service/savingsplans v1.42.0/go.mod h1:upmlIzl3+9IXnieX4zrIKIozYUXqYTFSWC6urPIrjww=
 github.com/aws/aws-sdk-go-v2/service/signin v1.14.4 h1:4c8llzfBCUd01iqy8iAsKazIJBm2R1k+HwcmYi03q6I=
 github.com/aws/aws-sdk-go-v2/service/signin v1.14.4/go.mod h1:3nsTvOqid4yHSqnhz5ltbyH/bcXUjpLp7r+OIllaZuA=
 github.com/aws/aws-sdk-go-v2/service/sso v1.39.9 h1:LtBOq6iDma4wLUe/MHr4mDMPCQZmuA3Bm+g93ZRtwnc=

@@ -19,7 +19,7 @@ import (
 
 func TestPluginSubprocessGRPC(t *testing.T) {
 	var requests atomic.Int32
-	var reservations, savings atomic.Int32
+	var reservations, savings, savingsPlanCalls atomic.Int32
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
 		var body map[string]any
@@ -28,6 +28,12 @@ func TestPluginSubprocessGRPC(t *testing.T) {
 			return
 		}
 		wire, _ := json.Marshal(body)
+		if strings.HasSuffix(r.URL.Path, "/DescribeSavingsPlans") {
+			savingsPlanCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"savingsPlans":[{"savingsPlanArn":"arn:aws:savingsplans::123456789012:savingsplan/sp-0abc","start":"2026-01-01T00:00:00Z","end":"2027-01-01T00:00:00Z","commitment":"2.50","currency":"USD","state":"active","paymentOption":"No Upfront","savingsPlanType":"Compute","termDurationInSeconds":31536000}]}`))
+			return
+		}
 		if r.Header.Get("X-Amz-Target") == "AWSInsightsIndexService.GetDimensionValues" {
 			filter, _ := json.Marshal(body["Filter"])
 			// These ID-only requests have no ARN account scope. BillingAccountId
@@ -91,6 +97,19 @@ func TestPluginSubprocessGRPC(t *testing.T) {
 	if resp.GetResults()[0].GetFocusRecord().GetExtendedColumns()["estimated"] != "true" {
 		t.Fatal("estimated metadata missing")
 	}
+	if resp.GetResults()[0].GetProvenance() != pbc.CostProvenance_COST_PROVENANCE_BILLED {
+		t.Fatalf("estimated day provenance=%s", resp.GetResults()[0].GetProvenance())
+	}
+	commitments, err := pbc.NewSupplementalDatasetServiceClient(proc.Conn()).GetContractCommitments(ctx, &pbc.GetContractCommitmentsRequest{})
+	if err != nil {
+		t.Fatalf("GetContractCommitments: %v", err)
+	}
+	if len(commitments.GetCommitments()) != 1 || commitments.GetCommitments()[0].GetContractCommitmentId() != "arn:aws:savingsplans::123456789012:savingsplan/sp-0abc" || savingsPlanCalls.Load() != 1 {
+		t.Fatalf("commitments=%v savings plan calls=%d", commitments, savingsPlanCalls.Load())
+	}
+	if !hasContractCommitments(info.GetCapabilities()) {
+		t.Fatalf("capabilities=%v lack CONTRACT_COMMITMENTS", info.GetCapabilities())
+	}
 	if requests.Load() != 1 {
 		t.Fatalf("CE requests=%d", requests.Load())
 	}
@@ -108,4 +127,13 @@ func TestPluginSubprocessGRPC(t *testing.T) {
 		t.Fatalf("trace missing in plugin logs:\n%s", proc.Logs())
 	}
 	t.Logf("server %s: Supports AWS=true Azure=false; GetPluginInfo name=%s spec=%s; actual cost=2.50; batch limit=2; trace propagated; shutdown clean", proc.Address, info.GetName(), info.GetSpecVersion())
+}
+
+func hasContractCommitments(capabilities []pbc.PluginCapability) bool {
+	for _, capability := range capabilities {
+		if capability == pbc.PluginCapability_PLUGIN_CAPABILITY_CONTRACT_COMMITMENTS {
+			return true
+		}
+	}
+	return false
 }

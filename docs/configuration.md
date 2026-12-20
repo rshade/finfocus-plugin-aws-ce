@@ -30,7 +30,7 @@ that launches it. `GetPluginInfo.settings` advertises the settings below.
 | `FINFOCUS_CORS_ALLOWED_ORIGINS` | Empty | Comma-separated browser origins. Empty allows none |
 | `FINFOCUS_CORS_ALLOW_CREDENTIALS` | `false` | Allow credentialed cross-origin requests with explicit origins |
 | `FINFOCUS_CORS_ALLOWED_HEADERS` | SDK defaults | Comma-separated allowed request headers |
-| `FINFOCUS_AWS_ACCOUNT_ID` | Empty | Budgets account id. Empty uses STS `GetCallerIdentity` |
+| `FINFOCUS_AWS_ACCOUNT_ID` | Empty | Budgets account id, and the billing account of [commitment rows](api.md#focus-records) when the request sends none. Empty uses STS `GetCallerIdentity` |
 
 ### Ports and command-line flags
 
@@ -84,9 +84,9 @@ the setting.
 The request budget accepts a positive integer and trims surrounding whitespace.
 Unset, zero, negative, or invalid integer values turn off the limit. Each Cost
 Explorer attempt counts, including commitment discovery, pagination, and retries.
-Forecast attempts and Budgets pages also consume the budget, while cache hits and
-STS requests don't. Batch workers share the same process budget, and a request ages
-out of the count after one minute. Sustainability report attempts, including
+Forecast attempts, Budgets pages, and Savings Plans pages also consume the
+budget, while cache hits and STS requests don't. Batch workers share the same
+process budget, and a request ages out of the count after one minute. Sustainability report attempts, including
 retries, share this local budget; an exhausted carbon budget returns
 `ResourceExhausted`.
 
@@ -229,6 +229,9 @@ process clears cached costs.
 
 Cache keys include query identity, linked-account filter, and normalized
 Coordinated Universal Time API dates. Request tags don't change the key.
+A cached [commitment row](api.md#focus-records) keeps the account whose
+credentials read the cost. If the plugin can't look up that account, the result
+expires after 15 minutes.
 Each result includes `expires_at`.
 There is no executable setting for cache location, expiry, or manual invalidation.
 Host-supplied credentials bypass cache reads and writes. Forecasts and budgets

@@ -29,8 +29,8 @@ request and returns discovery metadata without contacting AWS.
 | `version` | string | Build version. Release builds inject the release version |
 | `spec_version` | string | `v0.8.0` |
 | `providers` | repeated string | `aws` |
-| `capabilities` | repeated `PluginCapability` | Actual costs, projected costs, budgets, recommendations, batch costs, and resource type resolution |
-| `metadata` | map of strings | `supported_rpcs` lists `GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes` |
+| `capabilities` | repeated `PluginCapability` | Actual costs, projected costs, budgets, recommendations, batch costs, resource type resolution, and contract commitments |
+| `metadata` | map of strings | `supported_rpcs` lists `GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes,GetContractCommitments` |
 | `settings` | repeated `PluginSetting` | Plugin settings, environment names, types, and applicable defaults |
 
 The [pinned SDK revision](../go.mod) can differ from the reported protocol
@@ -216,8 +216,13 @@ The plugin discovers reservation and Savings Plan ids through paginated
 partitions, using `AmortizedCost` for commitments when available and
 `UnblendedCost` for residual charges. It consumes AWS pagination internally.
 
-Results aggregate the query period by service or resource group and commitment
-identity. They aren't one result per day. The plugin sums decimal amounts before
+Account and service totals aggregate the query period by service and commitment
+identity. They aren't one result per day. Resource-level queries (EC2 instances
+and other ARNs) return one result per UTC day for each resource group and
+commitment identity, so a host can read the bill day by day. To find the days AWS
+still estimates, read `estimated` in the result's
+[FOCUS record](#focus-records). A result without one doesn't carry that flag, so
+leaving out recent days by `timestamp` is only an approximation. The plugin sums decimal amounts before
 converting to protocol numbers. It rejects mixed currencies, missing amounts,
 and amounts it can't parse. Usage amounts and units remain unset because these
 queries can combine incompatible usage types.
@@ -241,17 +246,24 @@ Each `ActualCostResult` contains:
 | `source` | string | `aws-ce` |
 | `usage_amount`, `usage_unit` | double, string | Zero and empty for these queries |
 | `expires_at` | `Timestamp` | Expiry based on the cache policy |
-| `focus_record` | `FocusCostRecord` | Present only when the caller supplies `billing_account_id` |
+| `provenance` | `CostProvenance` | `BILLED` for every result, including a billing period that is still open. The newest days can still be posting |
+| `focus_record` | `FocusCostRecord` | Present when the caller supplies `billing_account_id`. Without it, present for a row that names a reservation, a Savings Plan, or both, when an account is available as described in [FOCUS records](#focus-records) |
 
 ### FOCUS records
 
 The plugin uses the SDK's FOCUS 1.2 builder and copies `billing_account_id`
-verbatim. It doesn't discover or invent a billing account. Without that field,
-costs still return but currency and other FOCUS metadata aren't available as
-separate top-level result fields. With FOCUS output, currency appears in
+verbatim. When it's absent, the plugin can discover its own account through STS
+for rows that name a commitment, as described below. It never invents an account.
+Rows without a FOCUS record still return costs, but currency and other FOCUS
+metadata aren't available as separate top-level result fields. With FOCUS output, currency appears in
 `focus_record.billing_currency`.
 
-FOCUS records retain EC2 resource identity separately from service identity.
+For a query by ARN or EC2 instance id, the FOCUS record names the service that
+bills the resource. Its `resource_type` is set for an EC2 instance or an EBS
+volume. For any other ARN it's the caller's `resource_type`, or empty when the
+caller sends none. `sub_account_id` is the account in the ARN, which owns the
+resource and can be a linked account.
+
 Commitment fields use ids supplied by AWS. The plugin leaves unsupported
 commitment quantities, status, and invoice details unset. Its `extended_columns`
 include:
@@ -266,6 +278,24 @@ include:
 | `amount_decimal` | Exact decimal sum before conversion to double |
 | `group_key` | Cost Explorer group identity |
 | `currency` | Currency from AWS |
+
+A row grouped under a reservation or Savings Plan also carries that
+commitment's id in `contract_applied`, as a FOCUS 1.4 `ContractAppliedObject`
+whose `ContractId` and `ContractCommitmentId` are the id. With one commitment,
+`ContractCommitmentAppliedCost` is the row amount. The id is the reservation or
+Savings Plan ARN that Cost Explorer reports, so it matches the id
+`GetContractCommitments` returns for a Savings Plan. This holds for usage rows
+too, which keep `commitment_discount_id` unset. A row grouped under both a
+reservation and a Savings Plan can't split its amount, so it lists both ids with
+no applied cost.
+
+When the caller sends no `billing_account_id`, a row that names a commitment
+takes the plugin's own account as its billing account:
+`FINFOCUS_AWS_ACCOUNT_ID`, which must be 12 digits, or STS `GetCallerIdentity`.
+If the plugin runs with a linked account's
+credentials, send the payer as `billing_account_id` or set
+`FINFOCUS_AWS_ACCOUNT_ID`. Calls with host-supplied credentials never use the
+plugin's account. A row with no billing account has no FOCUS record.
 
 There is no response-level metadata map. A FOCUS translation failure returns an
 error instead of an incomplete successful record.
@@ -397,6 +427,44 @@ metadata. It consumes AWS pagination internally, with a maximum of 100 pages.
 Each page shares the process request budget. Account lookup failure returns
 `FailedPrecondition`. Budget API failures use the AWS error mapping, while a
 local budget limit or other generic failure returns `Internal`.
+
+## `GetContractCommitments`
+
+`GetContractCommitments(GetContractCommitmentsRequest) → GetContractCommitmentsResponse`
+lists the account's Savings Plans through `DescribeSavingsPlans`, so a host can
+join the commitment ids on billed rows to their end dates. The plugin advertises
+`PLUGIN_CAPABILITY_CONTRACT_COMMITMENTS`. Reserved Instances aren't listed: their
+ids still appear on billed rows, but this RPC returns no end date for them.
+
+| Request field | Behavior |
+| --- | --- |
+| `start`, `end` | Both or neither, half-open `[start, end)`. A commitment matches when its period overlaps the window. Setting only one returns `InvalidArgument` |
+| `page_size`, `page_token` | SDK pagination: 0 means 50, above 1000 clamps to 1000, tokens are opaque |
+
+Each commitment maps one plan in the `active`, `queued`, `retired`, or
+`pending-return` state:
+
+| Field | Value |
+| --- | --- |
+| `contract_commitment_id`, `contract_id` | The Savings Plan ARN |
+| `contract_commitment_type` | `Savings Plan` |
+| `contract_commitment_category` | `SPEND` |
+| `contract_commitment_period_*`, `contract_period_*` | The plan's start and end |
+| `contract_commitment_cost` | Hourly commitment times the term in hours |
+| `billing_currency` | The plan's currency |
+| `contract_commitment_lifecycle_status` | `ACTIVE`, `PENDING`, or `EXPIRED` from the plan state |
+| `contract_commitment_payment_model`, `_payment_interval`, `_payment_upfront_percentage` | From the plan's payment option. A partial upfront share is the upfront amount over the commitment |
+| `contract_commitment_duration_type` | The term, such as `1 Year` or `3 Years` |
+| `contract_commitment_applicability` | `{"IsGlobalScope":true}` for Compute plans, `false` for the others |
+| `contract_commitment_benefit_category` | `OTHER`. AWS reports no discount rate, so none is invented |
+| `contract_commitment_created`, `_last_updated` | The plan's start. AWS reports no purchase time |
+| `invoice_issuer_name`, `service_provider_name` | `Amazon Web Services` |
+
+Commitments sort by id, which stays unique across pages. A plan with a missing
+ARN, an unparseable time, a non-decimal commitment, or an unusable payment option is
+skipped and logged.
+Failures use the AWS error mapping. See
+[Contract commitments](permissions.md#contract-commitments) for the permission.
 
 ## `BatchCost`
 
