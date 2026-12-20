@@ -33,8 +33,8 @@ and session-token variables. See [AWS credentials](CREDENTIALS.md) for exact
 host-supplied keys and [AWS permissions](permissions.md) for the IAM policy. Enable Cost Explorer and its
 resource-level opt-in before querying an EC2 instance or another resource ARN.
 An EBS volume ARN is priced by its `vol-` id under the Cost Explorer service
-`EC2 - Other`. The plugin hasn't verified other resource ids. Resource queries
-cover the last 14 days.
+`EC2 - Other`. The plugin hasn't verified other resource ids. AWS retains 14 days of resource
+billing data. Longer queries estimate earlier days from completed billed dates.
 
 ## Run the plugin
 

@@ -218,7 +218,8 @@ for accepted values and disabled behavior.
   resource-level data by up to 48 hours. Missing data returns an explicit error, not
   a zero cost.
 - **Query range.** Account and service queries cover the last 14 months. Resource
-  queries cover the last 14 days.
+  queries use the last 14 days of billing data and estimate earlier days at the
+  average charge per completed billed date in the request. See [actual costs](docs/api.md#getactualcost).
 - **Cost.** Each Cost Explorer request costs $0.01. A query with no cache hit needs
   at least two commitment-discovery requests and one cost request. Set
   `FINFOCUS_AWS_CE_MAX_REQUESTS_PER_MINUTE` to bound spend.

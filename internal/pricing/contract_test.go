@@ -303,13 +303,13 @@ func runPeriodCase(t *testing.T, tc contractCase) contractRow {
 func runResourceCase(t *testing.T, tc contractCase) contractRow {
 	t.Helper()
 	row := contractRow{Case: tc.ID}
-	f := newFakeCE(t, []json.RawMessage{json.RawMessage(okPage)})
 	start, end := recentWindow()
+	page := okPage
 	if tc.RequestAgeDays > 0 {
-		end = time.Now().UTC().Add(-time.Duration(tc.RequestAgeDays) * 24 * time.Hour)
-		start = end.Add(-24 * time.Hour)
-		row.Expected = "error mentioning 14 days (" + tc.Expect.GRPCCode + ")"
+		start = end.AddDate(0, 0, -tc.RequestAgeDays)
+		page = strings.NewReplacer("Amazon Simple Storage Service", bareInstanceID, "2026-09-20", end.AddDate(0, 0, -1).Format(time.DateOnly), "2026-09-21", end.Format(time.DateOnly)).Replace(page)
 	}
+	f := newFakeCE(t, []json.RawMessage{json.RawMessage(page)})
 	resp, err := callActual(t, f, tc.ID, tc.Input, start, end)
 	calls := f.snapshot()
 
@@ -364,29 +364,25 @@ func runResourceCase(t *testing.T, tc contractCase) contractRow {
 		row.Actual = fmt.Sprintf("op=GetCostAndUsageWithResources RESOURCE_ID=%v", values)
 		row.Verdict = "PASS"
 		return row
-	default:
-		if tc.RequestAgeDays > 0 {
-			if err == nil {
-				row.Actual = "success"
-				row.Verdict = "FAIL"
-				return row
-			}
-			code := status.Code(err)
-			msg := err.Error()
-			if (code != codes.InvalidArgument && code != codes.OutOfRange) || !strings.Contains(msg, "14 days") || len(calls) != 0 {
-				row.Actual = fmt.Sprintf("%s: %s; calls=%d", code, msg, len(calls))
-				row.Verdict = "FAIL"
-				return row
-			}
-			if resp != nil && len(resp.GetResults()) > 0 {
-				row.Actual = "returned rows with the error"
-				row.Verdict = "FAIL"
-				return row
-			}
-			row.Actual = code.String() + ": " + msg
-			row.Verdict = "PASS"
+	case "resource_id:older_than_14_days":
+		row.Expected = tc.Expect.Outcome
+		rows := resp.GetResults()
+		row.Actual = fmt.Sprintf("%d rows, err=%v", len(rows), err)
+		row.Verdict = "FAIL"
+		if err != nil || len(rows) != 7 {
 			return row
 		}
+		for i, r := range rows {
+			want := pbc.CostProvenance_COST_PROVENANCE_ESTIMATED
+			if i == 6 {
+				want = pbc.CostProvenance_COST_PROVENANCE_BILLED
+			}
+			if r.GetProvenance() != want || r.GetCost() != 1 {
+				return row
+			}
+		}
+		row.Verdict = "PASS"
+		return row
 	}
 	row.Actual = "unhandled resource case"
 	row.Verdict = "FAIL"

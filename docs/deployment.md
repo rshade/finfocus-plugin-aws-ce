@@ -210,7 +210,7 @@ procedure. Setting `FINFOCUS_TEST_MODE` alone doesn't make a live query offline.
 | `Unauthenticated` | Refresh the AWS session and include its session token |
 | `ERROR_CODE_INVALID_CREDENTIALS` | Check the supported host credential keys, complete key pair, and role ARN |
 | `NotFound` for an EC2 instance | Check resource opt-in, instance identity, lookback, and data availability |
-| `ERROR_CODE_INVALID_TIME_RANGE` | Use a start within 14 days for resources or 14 months for totals, and an end after the start |
+| `ERROR_CODE_INVALID_TIME_RANGE` | Check that the end follows the start. Longer resource queries need a completed billed day within the last 14 days. Totals allow 14 months |
 | Non-EC2 resource has no costs | Check the ARN. These resource identity forms lack live verification |
 | `ResourceExhausted` | Reduce batch concurrency or wait for the local or AWS rate limit to reset |
 | Unexpectedly old costs | Check cache expiry and AWS billing-data delay |
