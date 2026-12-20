@@ -17,7 +17,7 @@ require (
 	github.com/aws/smithy-go v1.29.0
 	github.com/rs/zerolog v1.35.1
 	github.com/rshade/finfocus-plugin-aws-public v0.3.3
-	github.com/rshade/finfocus-spec v0.8.0
+	github.com/rshade/finfocus-spec v0.8.6
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12

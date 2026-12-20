@@ -62,7 +62,8 @@ func invalidCredentials(err error) error {
 }
 
 // perRequestAWSFailure is the status and log text for a per-request AWS call.
-// API failures use ErrorCode only. Generic failures use fixed text.
+// API failures use ErrorCode only. Generic failures use fixed text, plus the
+// root volume id when that lookup failed.
 // Error and ErrorMessage may contain credentials, so neither is logged.
 func perRequestAWSFailure(perRequest bool, err error) (string, bool) {
 	if !perRequest {
@@ -70,7 +71,7 @@ func perRequestAWSFailure(perRequest bool, err error) (string, bool) {
 	}
 	code, ok := awsAPIErrorCode(err)
 	if !ok {
-		return "retrieving costs failed", true
+		return "retrieving costs failed" + rootVolumeSuffix(err), true
 	}
 	return awsFailureText(err, code), true
 }
@@ -94,7 +95,17 @@ func awsFailureText(err error, code string) string {
 	if errors.As(err, &op) && op.ServiceID != "" && op.OperationName != "" {
 		text += " (" + op.ServiceID + " " + op.OperationName + ")"
 	}
-	return text
+	return text + rootVolumeSuffix(err)
+}
+
+// rootVolumeSuffix names the root volume whose lookup produced err. Sanitized
+// messages drop the error text, and the volume id is validated, so it is safe.
+func rootVolumeSuffix(err error) string {
+	var volume *rootVolumeError
+	if errors.As(err, &volume) {
+		return " for root volume " + volume.volumeID
+	}
+	return ""
 }
 
 func awsAPIErrorText(code string) string {

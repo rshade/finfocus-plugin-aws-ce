@@ -15,7 +15,7 @@
     ]
   },
   "specification": {
-    "specVersion": "v0.8.0",
+    "specVersion": "v0.8.6",
     "supportedProviders": [
       "aws"
     ],

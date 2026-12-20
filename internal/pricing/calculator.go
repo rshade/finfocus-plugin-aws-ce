@@ -24,6 +24,7 @@ import (
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -86,6 +87,9 @@ var (
 
 // PluginName is the plugin's install name. Use it wherever the plugin states its name.
 const PluginName = "aws-ce"
+
+// rootVolumeSource marks actual-cost rows fetched for an EC2 instance's root EBS volume.
+const rootVolumeSource = PluginName + ":root-volume"
 
 const supportedRPCs = "GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes,GetContractCommitments"
 
@@ -458,7 +462,7 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 
 	var clientCosts []client.CostResult
 	if plan.resourceLevel {
-		clientCosts, err = c.fetchResourceRows(ctx, ce, perRequest, plan, startTime, endTime, &pages)
+		clientCosts, err = c.fetchActualCostRows(ctx, ce, perRequest, plan, startTime, endTime, &pages)
 	} else {
 		var filter *types.Expression
 		if plan.serviceName != "" {
@@ -525,6 +529,70 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 	return c.buildResponse(costs, expires, accounts, plan)
 }
 
+// fetchActualCostRows fetches resource-level costs for plan, querying its root
+// EBS volume concurrently when present so both enter the batcher together. The
+// first lookup to fail cancels the other, and its error is the one returned.
+func (c *Calculator) fetchActualCostRows(ctx context.Context, ce *client.Client, perRequest bool, plan costQueryPlan, start, end time.Time, pages *int) ([]client.CostResult, error) {
+	if plan.rootVolumeID == "" {
+		return c.fetchResourceRows(ctx, ce, perRequest, plan, start, end, pages)
+	}
+	volPlan := ebsVolumePlan(plan.rootVolumeID, plan.accountID)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		instRows, volRows   []client.CostResult
+		instPages, volPages int
+		instErr, volErr     error
+		wg                  sync.WaitGroup
+		failOnce            sync.Once
+		failed              error
+	)
+	fail := func(err error) {
+		failOnce.Do(func() {
+			failed = err
+			cancel()
+		})
+	}
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		instCtx := client.WithPageHook(ctx, func() error { instPages++; return nil })
+		instRows, instErr = c.fetchResourceRows(instCtx, ce, perRequest, plan, start, end, &instPages)
+		if instErr != nil && !errors.Is(instErr, client.ErrNoCostData) {
+			fail(instErr)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		volCtx := client.WithPageHook(ctx, func() error { volPages++; return nil })
+		volRows, volErr = c.fetchResourceRows(volCtx, ce, perRequest, volPlan, start, end, &volPages)
+		if volErr != nil && !errors.Is(volErr, client.ErrNoCostData) {
+			fail(&rootVolumeError{volumeID: plan.rootVolumeID, err: volErr})
+		}
+	}()
+	wg.Wait()
+	*pages += instPages + volPages
+
+	if failed != nil {
+		return nil, failed
+	}
+	if errors.Is(instErr, client.ErrNoCostData) && errors.Is(volErr, client.ErrNoCostData) {
+		return nil, client.ErrNoCostData
+	}
+	return append(instRows, volRows...), nil
+}
+
+// rootVolumeError marks a failed root volume lookup, so the error a caller sees
+// names the volume even after an AWS error is reduced to its code.
+type rootVolumeError struct {
+	volumeID string
+	err      error
+}
+
+func (e *rootVolumeError) Error() string { return "root volume " + e.volumeID + ": " + e.err.Error() }
+
+func (e *rootVolumeError) Unwrap() error { return e.err }
+
 // fetchResourceRows queries resource-level costs. Lookups for the same account,
 // service and period that arrive together share one Cost Explorer query, except
 // per-request credentials, which never share a query with another caller.
@@ -550,6 +618,7 @@ type costQueryPlan struct {
 	cacheID       string
 	serviceName   string
 	resourceType  string // Pulumi type token; empty when the caller sent none
+	rootVolumeID  string // EC2 instance root EBS volume id from attributes
 }
 
 // ec2InstanceIDPattern is an EC2 instance id: 8 to 17 lowercase hex characters.
@@ -573,7 +642,7 @@ func (c *Calculator) planCostQuery(logger zerolog.Logger, req *pbc.GetActualCost
 			}
 		}
 		if id, ok := ec2InstanceID(resourceID); ok {
-			return ec2ResourcePlan(id, ""), nil
+			return ec2ResourcePlanForRequest(id, "", req.GetResource()), nil
 		}
 		if resourceID == "aws-account-total" {
 			return costQueryPlan{cacheID: "account-total"}, nil
@@ -585,7 +654,7 @@ func (c *Calculator) planCostQuery(logger zerolog.Logger, req *pbc.GetActualCost
 		if id, ok := ec2InstanceID(resourceID); ok {
 			logger.Warn().Err(err).Str("arn", arn).Str("resource_id", id).
 				Msg("Malformed ARN; using ResourceId as the EC2 instance id")
-			return ec2ResourcePlan(id, ""), nil
+			return ec2ResourcePlanForRequest(id, "", req.GetResource()), nil
 		}
 		if resourceID == "" {
 			return costQueryPlan{}, statusWithDetail(codes.InvalidArgument, "malformed ARN and empty resource id", pbc.ErrorCode_ERROR_CODE_INVALID_RESOURCE)
@@ -610,7 +679,7 @@ func (c *Calculator) planCostQuery(logger zerolog.Logger, req *pbc.GetActualCost
 				Str("arn_resource", parsed.Resource).
 				Msg("Identifier mismatch: ResourceId does not match ARN resource component. Using ARN as source of truth.")
 		}
-		return ec2ResourcePlan(instanceID, parsed.AccountID), nil
+		return ec2ResourcePlanForRequest(instanceID, parsed.AccountID, req.GetResource()), nil
 	}
 	service, _ := costExplorerService(parsed.Service)
 	bare := bareResourceID(parsed.Resource)
@@ -640,6 +709,47 @@ func ec2ResourcePlan(instanceID, accountID string) costQueryPlan {
 		serviceName:   service,
 		resourceType:  "aws:ec2/instance:Instance",
 	}
+}
+
+func ec2ResourcePlanForRequest(instanceID, accountID string, resource *pbc.ResourceDescriptor) costQueryPlan {
+	plan := ec2ResourcePlan(instanceID, accountID)
+	plan.rootVolumeID = rootVolumeID(resource)
+	return plan
+}
+
+// rootVolumeID extracts attributes.rootBlockDevice.volumeId when it is an
+// object or a one-item list and matches ebsVolumeIDPattern. It ignores tags and
+// ebsBlockDevices.
+func rootVolumeID(resource *pbc.ResourceDescriptor) string {
+	attrs := resource.GetAttributes()
+	if attrs == nil {
+		return ""
+	}
+	raw, ok := attrs.GetFields()["rootBlockDevice"]
+	if !ok || raw == nil {
+		return ""
+	}
+	var device *structpb.Struct
+	switch v := raw.GetKind().(type) {
+	case *structpb.Value_StructValue:
+		device = v.StructValue
+	case *structpb.Value_ListValue:
+		if v.ListValue != nil && len(v.ListValue.GetValues()) == 1 {
+			device = v.ListValue.GetValues()[0].GetStructValue()
+		}
+	}
+	if device == nil {
+		return ""
+	}
+	idVal, ok := device.GetFields()["volumeId"]
+	if !ok || idVal == nil {
+		return ""
+	}
+	id := strings.TrimSpace(idVal.GetStringValue())
+	if ebsVolumeIDPattern.MatchString(id) {
+		return id
+	}
+	return ""
 }
 
 // ebsVolumeServiceName is the Cost Explorer SERVICE that bills EBS volumes,
@@ -768,6 +878,12 @@ func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, account
 			usage = cost.UsageAmount
 			unit = cost.UsageUnit
 		}
+		rowPlan := plan
+		source := PluginName
+		if plan.rootVolumeID != "" && cost.Service == plan.rootVolumeID {
+			rowPlan = ebsVolumePlan(plan.rootVolumeID, plan.accountID)
+			source = rootVolumeSource
+		}
 		var focus *pbc.FocusCostRecord
 		// A row that names its commitment carries a FOCUS record even when the
 		// caller sent no billing account, because contract_applied is the only
@@ -782,11 +898,11 @@ func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, account
 			cost.AccountID = account
 			cost.SubAccountID = accounts.resource
 			cost.Lookback = "14_months"
-			if plan.resourceLevel {
+			if rowPlan.resourceLevel {
 				cost.Lookback = "14_days"
 			}
 			var err error
-			focus, err = focusFor(cost, plan)
+			focus, err = focusFor(cost, rowPlan)
 			if err != nil {
 				return nil, status.Errorf(codes.Internal, "translating AWS costs to FOCUS: %v", err)
 			}
@@ -797,7 +913,7 @@ func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, account
 			Cost:        cost.Amount,
 			UsageAmount: usage,
 			UsageUnit:   unit,
-			Source:      PluginName,
+			Source:      source,
 			FocusRecord: focus,
 			ExpiresAt:   expiresAt,
 		})

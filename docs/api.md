@@ -2,7 +2,7 @@
 
 The AWS Cost Explorer plugin serves the `finfocus.v1.CostSourceService` gRPC
 interface on a local TCP port. It identifies itself as `aws-ce`, reports spec
-version `v0.8.0`, and advertises actual costs, forecasts, budgets, recommendations, and batch costs. This
+version `v0.8.6`, and advertises actual costs, forecasts, budgets, recommendations, and batch costs. This
 reference describes the current source checkout. See [deployment](deployment.md) to install and run it,
 and [configuration](configuration.md) for settings and credentials.
 
@@ -27,7 +27,7 @@ request and returns discovery metadata without contacting AWS.
 | --- | --- | --- |
 | `name` | string | `aws-ce` |
 | `version` | string | Build version. Release builds inject the release version |
-| `spec_version` | string | `v0.8.0` |
+| `spec_version` | string | `v0.8.6` |
 | `providers` | repeated string | `aws` |
 | `capabilities` | repeated `PluginCapability` | Actual costs, projected costs, budgets, recommendations, batch costs, resource type resolution, and contract commitments |
 | `metadata` | map of strings | `supported_rpcs` lists `GetActualCost,GetProjectedCost,GetBudgets,GetRecommendations,Supports,GetPluginInfo,BatchCost,ResolveResourceTypes,GetContractCommitments` |
@@ -163,6 +163,15 @@ ids retain precedence over that metadata.
 
 A valid EC2 instance ARN takes precedence over a conflicting id and supplies
 the linked-account filter. A malformed ARN can fall back to a usable EC2 id.
+For an EC2 instance, if `resource.attributes.rootBlockDevice.volumeId` (an
+object or a one-item list) matches `^vol-[0-9a-f]{8,17}$`, the plugin also
+queries that volume under `EC2 - Other` and returns its rows with
+`source: "aws-ce:root-volume"`. It never parses collapsed tag strings and never
+adds `ebsBlockDevices` because those volumes can be separate Pulumi resources.
+If a root volume is also imported as `aws:ebs/volume`, it is counted twice,
+matching projected cost. A volume lookup failure fails the call, with an error
+that names the volume, so a partial total is never cached. A stopped instance with no compute rows returns only its
+volume rows.
 A non-EC2 ARN selects a resource query using both the full ARN and its bare
 resource name as `RESOURCE_ID` values. The bare name is the text after the first
 `:` or `/` in the resource component. The plugin maps `s3`, `rds`, and `lambda`
@@ -173,6 +182,7 @@ resource identity forms have no live verification. Missing AWS rows return
 | Query | Identity | AWS operation | Start-time limit |
 | --- | --- | --- | --- |
 | EC2 instance | Bare `i-` id with 8 to 17 lowercase hex characters, or EC2 instance ARN | `GetCostAndUsageWithResources` | Last 14 days |
+| EC2 root volume | Instance `attributes.rootBlockDevice.volumeId` (object or one-item list) matching `vol-` | `GetCostAndUsageWithResources` (`EC2 - Other`) | Last 14 days |
 | Other AWS resource | Non-EC2 ARN | `GetCostAndUsageWithResources` | Last 14 days |
 | Account totals | Descriptor type `aws:account`, any non-empty id, no ARN | `GetCostAndUsage` | Last 14 months |
 | Service totals | Descriptor type `aws:service`, exact Cost Explorer service name as id, no ARN | `GetCostAndUsage` | Last 14 months |
@@ -244,7 +254,7 @@ Each `ActualCostResult` contains:
 | --- | --- | --- |
 | `timestamp` | `Timestamp` | Earliest contributing period start |
 | `cost` | double | Aggregated monetary amount |
-| `source` | string | `aws-ce` |
+| `source` | string | `aws-ce`, or `aws-ce:root-volume` for an EC2 instance's root EBS volume rows |
 | `usage_amount`, `usage_unit` | double, string | Zero and empty for these queries |
 | `expires_at` | `Timestamp` | Expiry based on the cache policy |
 | `provenance` | `CostProvenance` | `BILLED` for every result, including a billing period that is still open. The newest days can still be posting |

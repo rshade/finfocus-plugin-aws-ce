@@ -163,14 +163,16 @@ legacy, so confirm the labels in your console.
 
 | Feature | Setting | Where |
 | --- | --- | --- |
-| Resource actual costs | Daily resource-level data for EC2 or all services | Billing and Cost Management, Cost Management preferences, granular data options |
+| Resource actual costs | Daily resource-level data for all services, or for EC2 and `EC2 - Other` | Billing and Cost Management, Cost Management preferences, granular data options |
 | Rightsizing recommendations | Rightsizing | Billing and Cost Management, Cost Management preferences, General tab |
 | Anomalies | At least one anomaly monitor | Billing and Cost Management, Cost Anomaly Detection |
 
 - **Resource-level data.** AWS can take up to 48 hours to apply the change and
   blocks further changes for 48 hours after saving. It covers the last 14 days
   only. Days before AWS starts collecting have no data, and the plugin returns
-  `NotFound` for them instead of a zero cost.
+  `NotFound` for them instead of a zero cost. An EC2 instance's root volume bills
+  under `EC2 - Other`, so selecting EC2 alone leaves it out: the root volume cost
+  is missing, or the instance's lookup fails with an error that names the volume.
 - **Rightsizing.** AWS can take up to 24 hours to produce recommendations. Only a
   regular or management account can enable it.
 - **Savings Plans recommendations.** AWS must already hold a recommendation. The
