@@ -21,8 +21,9 @@ identifiers differ, the ARN-derived ID SHALL take precedence. Covered by `TestGe
 
 ### Requirement: Resource query retention limit
 
-The plugin SHALL reject a bare EC2 instance cost query older than 14 days before
-calling Cost Explorer. Covered by `TestGetActualCost_BareInstanceID` in
+The plugin SHALL reject a resource cost query that starts before the 14 whole UTC
+days that precede today, before calling Cost Explorer. Covered by
+`TestValidateCostLookbackCountsWholeDays`, and by `TestGetActualCost_BareInstanceID` in
 `internal/pricing/calculator_test.go`.
 
 #### Scenario: Old instance cost query

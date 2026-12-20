@@ -420,7 +420,7 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 	if err != nil {
 		return nil, err
 	}
-	if err := validateCostLookback(plan, startTime); err != nil {
+	if err := validateCostLookback(plan, startTime, c.currentTime()); err != nil {
 		logger.Error().Time("start", startTime).Err(err).Msg("Date range exceeds AWS limits")
 		return nil, err
 	}
@@ -657,10 +657,11 @@ func ec2InstanceID(resource string) (string, bool) {
 	return "", false
 }
 
-func validateCostLookback(plan costQueryPlan, start time.Time) error {
-	now := time.Now().UTC()
+func validateCostLookback(plan costQueryPlan, start, now time.Time) error {
+	now = now.UTC()
 	if plan.resourceLevel {
-		if start.Before(now.AddDate(0, 0, -14)) {
+		// Cost Explorer keeps whole UTC days, so the limit is a midnight.
+		if start.Before(now.Truncate(24*time.Hour).AddDate(0, 0, -14)) {
 			return statusWithDetail(
 				codes.InvalidArgument,
 				"resource-level cost data covers the last 14 days only",

@@ -343,3 +343,17 @@ func expressionUsesTags(e *types.Expression) bool {
 	}
 	return expressionUsesTags(e.Not)
 }
+
+func TestValidateCostLookbackCountsWholeDays(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 20, 13, 10, 0, 0, time.UTC)
+	firstDay := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
+	plan := costQueryPlan{resourceLevel: true}
+	if err := validateCostLookback(plan, firstDay, now); err != nil {
+		t.Errorf("14 whole days before today: %v", err)
+	}
+	if err := validateCostLookback(plan, firstDay.Add(-time.Second), now); err == nil {
+		t.Error("a start before those 14 days must be refused")
+	}
+}
