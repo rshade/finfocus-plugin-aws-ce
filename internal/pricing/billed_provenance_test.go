@@ -281,15 +281,23 @@ func TestRecordAccountResolvesThePluginAccountOnlyForCommitmentRows(t *testing.T
 	log := zerolog.Nop()
 	ctx := context.Background()
 
-	assert.Equal(t, "210987654321", calc.recordAccount(ctx, log, "", commit, false))
+	account := func(caller string, costs []CostEntry, perRequest bool) string {
+		got, err := calc.recordAccount(ctx, log, nil, caller, costs, perRequest)
+		require.NoError(t, err)
+		return got
+	}
+
+	assert.Equal(t, "210987654321", account("", commit, false))
 	assert.Equal(t, 1, calls)
-	assert.Empty(t, calc.recordAccount(ctx, log, "", plain, false))
-	assert.Empty(t, calc.recordAccount(ctx, log, "999999999999", commit, false), "a caller account needs no lookup")
-	assert.Empty(t, calc.recordAccount(ctx, log, "", commit, true), "host credentials never use the plugin account")
+	assert.Empty(t, account("", plain, false))
+	assert.Empty(t, account("999999999999", commit, false), "a caller account needs no lookup")
+	assert.Empty(t, account("", commit, true), "host credentials never use the plugin account")
 	assert.Equal(t, 1, calls)
 
 	calc.accountID = func(context.Context) (string, error) { return "", errors.New("sts down") }
-	assert.Empty(t, calc.recordAccount(ctx, log, "", commit, false))
+	got, err := calc.recordAccount(ctx, log, nil, "", commit, false)
+	require.Error(t, err)
+	assert.Empty(t, got)
 }
 
 func commitmentRPCCalc(t *testing.T, groupKey string) *Calculator {
@@ -370,4 +378,67 @@ func TestGetActualCostLinkedAccountARNIsTheSubAccountNotTheBillingAccount(t *tes
 	assert.Equal(t, "123456789012", record.GetSubAccountId())
 	assert.Equal(t, []string{savingsPlanKey}, appliedIDs(t, record))
 	require.NoError(t, pluginsdk.ValidateFocusRecord(record))
+}
+
+func TestCachedCommitmentRowKeepsTheAccountItWasFetchedWith(t *testing.T) {
+	t.Setenv(AccountIDEnv, "")
+	calc := commitmentRPCCalc(t, "AmazonEC2")
+	calc.cache = newMemoryCacheManager(time.Hour)
+	records := commitmentRecords(t, calc)
+	require.Len(t, records, 1)
+	require.Equal(t, "210987654321", records[0].GetBillingAccountId())
+
+	calc.accountID = func(context.Context) (string, error) { return "333333333333", nil }
+	records = commitmentRecords(t, calc)
+	require.Len(t, records, 1)
+	assert.Equal(t, "210987654321", records[0].GetBillingAccountId())
+}
+
+func TestCommitmentRowAccountComesFromTheCredentialsThatReadTheCost(t *testing.T) {
+	t.Setenv(AccountIDEnv, "")
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		account := "333333333333"
+		if strings.Contains(r.Header.Get("Authorization"), "Credential=test/") {
+			account = "210987654321"
+		}
+		w.Header().Set("Content-Type", "text/xml")
+		_, _ = w.Write([]byte(`<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Account>` + account + `</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`))
+	}))
+	defer sts.Close()
+	t.Setenv("AWS_ENDPOINT_URL_STS", sts.URL)
+	calc := commitmentRPCCalc(t, "AmazonEC2")
+	calc.accountID = nil
+
+	t.Setenv("AWS_ACCESS_KEY_ID", "retargeted")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "retargeted")
+	records := commitmentRecords(t, calc)
+	require.Len(t, records, 1)
+	assert.Equal(t, "210987654321", records[0].GetBillingAccountId())
+}
+
+func TestCachedCommitmentRowFromAPayerRequestLendsNoAccount(t *testing.T) {
+	t.Setenv(AccountIDEnv, "")
+	calc := commitmentRPCCalc(t, "AmazonEC2")
+	calc.cache = newMemoryCacheManager(time.Hour)
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	req := costRequest("aws-account-total", "", start, start.Add(24*time.Hour), nil)
+	req.BillingAccountId = "999999999999"
+	_, err := calc.GetActualCost(context.Background(), req)
+	require.NoError(t, err)
+
+	records := commitmentRecords(t, calc)
+	require.Len(t, records, 1)
+	assert.Equal(t, "210987654321", records[0].GetBillingAccountId())
+}
+
+func TestFailedAccountLookupIsCachedOnlyBriefly(t *testing.T) {
+	t.Setenv(AccountIDEnv, "")
+	calc := commitmentRPCCalc(t, "AmazonEC2")
+	calc.cache = newMemoryCacheManager(time.Hour)
+	calc.accountID = func(context.Context) (string, error) { return "", errors.New("sts down") }
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	resp, err := calc.GetActualCost(context.Background(), costRequest("aws-account-total", "", start, start.Add(24*time.Hour), nil))
+	require.NoError(t, err)
+	require.NotEmpty(t, resp.GetResults())
+	assert.WithinDuration(t, time.Now().Add(recentCostTTL), resp.GetResults()[0].GetExpiresAt().AsTime(), time.Minute)
 }

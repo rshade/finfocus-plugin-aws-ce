@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -436,16 +437,22 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 		return nil, status.Errorf(codes.Internal, "client initialization failed: %v", err)
 	}
 
-	accountsFor := func(costs []CostEntry) focusAccounts {
-		caller := req.GetBillingAccountId()
-		return focusAccounts{caller: caller, plugin: c.recordAccount(ctx, logger, caller, costs, perRequest), resource: plan.accountID}
-	}
+	accounts := focusAccounts{caller: req.GetBillingAccountId(), resource: plan.accountID}
 
 	cacheKey := c.cacheScope + ":" + actualCostCacheKey(plan, req)
 	if !perRequest && c.cache != nil {
-		if entry, ok := c.cache.getEntry(cacheKey); ok {
+		entry, ok := c.cache.getEntry(cacheKey)
+		// The account that read these rows can't be established now, so a
+		// commitment row that needs it is fetched again.
+		if ok && accounts.caller == "" && entry.PluginAccount == nil && namesCommitment(entry.Results) {
+			ok = false
+		}
+		if ok {
 			logger.Info().Int("ce_requests", 0).Msg("Cache hit for cost query")
-			return c.buildResponse(entry.Results, entry.ExpiresAt, accountsFor(entry.Results), plan.resourceLevel)
+			if entry.PluginAccount != nil {
+				accounts.plugin = *entry.PluginAccount
+			}
+			return c.buildResponse(entry.Results, entry.ExpiresAt, accounts, plan.resourceLevel)
 		}
 	}
 
@@ -494,9 +501,17 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 	}
 
 	ttl := actualCostTTL(endTime, costs, time.Now().UTC())
+	accounts.plugin, err = c.recordAccount(ctx, logger, ce, accounts.caller, costs, perRequest)
+	if err != nil {
+		ttl = min(ttl, recentCostTTL)
+	}
 	expires := time.Now().UTC().Add(ttl)
 	if !perRequest && c.cache != nil {
-		stored, cacheErr := c.cache.SetWithTTL(cacheKey, costs, ttl)
+		var pluginAccount *string
+		if accounts.caller == "" {
+			pluginAccount = &accounts.plugin
+		}
+		stored, cacheErr := c.cache.SetWithTTL(cacheKey, costs, pluginAccount, ttl)
 		if cacheErr != nil {
 			logger.Warn().Err(cacheErr).Msg("Failed to cache results")
 		}
@@ -507,7 +522,7 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 
 	logger.Info().Int("ce_requests", pages).Int("results_count", len(costs)).Msg("Retrieved costs from AWS")
 
-	return c.buildResponse(costs, expires, accountsFor(costs), plan.resourceLevel)
+	return c.buildResponse(costs, expires, accounts, plan.resourceLevel)
 }
 
 // fetchResourceRows queries resource-level costs. Lookups for the same account,
@@ -919,31 +934,37 @@ func actualCostIdentity(req *pbc.GetActualCostRequest) (string, string) {
 
 // recordAccount is the billing account a commitment row's FOCUS record names
 // when the caller sent none: the plugin's own account (FINFOCUS_AWS_ACCOUNT_ID
-// or STS). Host-supplied credentials never use the plugin's account. It is empty
-// when no real account is found, and such a row then has no FOCUS record.
-func (c *Calculator) recordAccount(ctx context.Context, logger zerolog.Logger, billingAccountID string, costs []CostEntry, perRequest bool) string {
-	if billingAccountID != "" || perRequest {
-		return ""
+// or STS with the credentials of ce, the client that read costs). Host-supplied
+// credentials never use the plugin's account. It is empty when no real account
+// is found, and such a row then has no FOCUS record. The error is a failed
+// lookup, which is worth trying again.
+func (c *Calculator) recordAccount(ctx context.Context, logger zerolog.Logger, ce *client.Client, billingAccountID string, costs []CostEntry, perRequest bool) (string, error) {
+	if billingAccountID != "" || perRequest || !namesCommitment(costs) {
+		return "", nil
 	}
-	for _, cost := range costs {
-		if len(appliedCommitmentIDs(cost.ReservationARN, cost.SavingsPlanARN)) == 0 {
-			continue
-		}
-		account := os.Getenv(AccountIDEnv)
-		if account != "" && !accountIDPattern.MatchString(account) {
+	if account := os.Getenv(AccountIDEnv); account != "" {
+		if !accountIDPattern.MatchString(account) {
 			logger.Warn().Str("setting", AccountIDEnv).Msg("Setting is not a 12-digit AWS account id; commitment rows keep no FOCUS record")
-			return ""
+			return "", nil
 		}
-		if account == "" {
-			var err error
-			if account, err = c.lookupAccount(ctx); err != nil {
-				logger.Warn().Msg("No account found for commitment FOCUS records; rows keep no FOCUS record")
-				return ""
-			}
-		}
-		return account
+		return account, nil
 	}
-	return ""
+	lookup := ce.CallerAccountID
+	if c.accountID != nil {
+		lookup = c.accountID
+	}
+	account, err := lookup(ctx)
+	if err != nil {
+		logger.Warn().Msg("No account found for commitment FOCUS records; rows keep no FOCUS record")
+		return "", err
+	}
+	return account, nil
+}
+
+func namesCommitment(costs []CostEntry) bool {
+	return slices.ContainsFunc(costs, func(cost CostEntry) bool {
+		return len(appliedCommitmentIDs(cost.ReservationARN, cost.SavingsPlanARN)) > 0
+	})
 }
 
 var accountIDPattern = regexp.MustCompile(`^[0-9]{12}$`)

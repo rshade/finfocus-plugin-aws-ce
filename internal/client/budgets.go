@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -76,6 +77,21 @@ func CallerAccountID(ctx context.Context, cfg Config) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("loading AWS config: %w", err)
 	}
+	return callerAccountID(ctx, awsCfg)
+}
+
+// CallerAccountID asks STS which account this client's own credentials belong
+// to. Loading the default chain again could find a different account.
+func (c *Client) CallerAccountID(ctx context.Context) (string, error) {
+	if c.awsConfig.Credentials == nil {
+		return "", errors.New("reading caller account: client has no AWS credentials")
+	}
+	awsCfg := c.awsConfig.Copy()
+	awsCfg.Region = "us-east-1"
+	return callerAccountID(ctx, awsCfg)
+}
+
+func callerAccountID(ctx context.Context, awsCfg aws.Config) (string, error) {
 	if awsCfg.Region == "" {
 		awsCfg.Region = "us-east-1"
 	}

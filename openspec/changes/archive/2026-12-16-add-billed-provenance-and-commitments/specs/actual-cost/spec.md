@@ -35,12 +35,12 @@ account SHALL have no FOCUS record.
 
 #### Scenario: Savings Plan usage row without a billing account
 
-- **WHEN** a usage row is attributed to one Savings Plan and the request has no billing account
+- **WHEN** a usage row read with the plugin's own credentials is attributed to one Savings Plan, the plugin's account is available, and the request has no billing account
 - **THEN** the result carries a FOCUS record whose `contract_applied` names the Savings Plan ARN
 
 #### Scenario: Instance in a linked account
 
-- **WHEN** payer credentials query an instance ARN in a linked account, the request has no billing account, and Cost Explorer attributes a row to a Savings Plan
+- **WHEN** the plugin's own payer credentials query an instance ARN in a linked account, the plugin's account is available, the request has no billing account, and Cost Explorer attributes a row to a Savings Plan
 - **THEN** the FOCUS record names the payer as the billing account and the linked account as the sub account
 
 #### Scenario: Host credentials and a bare instance id

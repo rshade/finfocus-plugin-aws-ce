@@ -36,6 +36,18 @@ unique across pages. Covered by `TestGetContractCommitmentsFiltersByWindow` and
 - **WHEN** a caller requests a window and a page size smaller than the match count
 - **THEN** only plans overlapping the window are returned, in id order, across pages with no repeated id
 
+### Requirement: Share the AWS request budget
+
+Every Savings Plans page read with the plugin's own credentials SHALL count
+against the plugin's request budget, which continuation calls share. A call with
+host-supplied credentials SHALL get a budget of its own. Covered by
+`TestGetContractCommitmentsSharesTheRequestBudget`.
+
+#### Scenario: Budget exhausted
+
+- **WHEN** the next page is over the budget and can't wait for a free slot
+- **THEN** the call returns `ResourceExhausted` without making that request
+
 ### Requirement: Report AWS failures safely
 
 AWS failures SHALL use the plugin's AWS error mapping and SHALL NOT echo AWS

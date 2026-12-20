@@ -104,7 +104,7 @@ interactions.
 | `FINFOCUS_AWS_CE_MAX_BATCH_SIZE` | Largest batch, 1 to 1000 | `100` |
 | `FINFOCUS_AWS_CE_BATCH_WORKERS` | Concurrent batch workers, 1 to 50 | `50` |
 | `FINFOCUS_AWS_CE_BATCH_WINDOW_MS` | How long resource lookups wait to share one query. `0` queries each alone | `50` |
-| `FINFOCUS_AWS_CE_MAX_REQUESTS_PER_MINUTE` | Cost Explorer and Budgets request budget per minute | Unlimited |
+| `FINFOCUS_AWS_CE_MAX_REQUESTS_PER_MINUTE` | Cost Explorer, Budgets, and Savings Plans request budget per minute | Unlimited |
 | `FINFOCUS_AWS_CE_MAX_WAIT_SECONDS` | Longest a request queues for the budget or a throttle cooldown. `0` fails at once | `90` |
 | `FINFOCUS_AWS_CARBON_ENABLED` | Enable historical aggregate emissions discovery; restart to apply | `false` |
 | `FINFOCUS_AWS_CE_SPOT_COMPARISON` | `true` answers EC2 instance projections with a Spot quote and adds move-to-Spot recommendations for target instances | `false` |

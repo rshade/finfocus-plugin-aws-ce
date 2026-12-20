@@ -32,4 +32,8 @@ type CacheEntry struct {
 	CreatedAt time.Time   `json:"created_at"`
 	ExpiresAt time.Time   `json:"expires_at"`
 	FilePath  string      `json:"-"` // Not serialized
+	// PluginAccount is the account whose credentials read Results, empty when no
+	// row needed it or the lookup failed. Nil means the request named its own
+	// payer, so the account was never looked up.
+	PluginAccount *string `json:"plugin_account,omitempty"`
 }

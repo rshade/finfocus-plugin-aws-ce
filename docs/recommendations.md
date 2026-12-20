@@ -358,8 +358,8 @@ A target is also skipped when:
 ### Freshness
 
 Spot lookups run one target at a time. They don't count against
-`FINFOCUS_AWS_CE_MAX_REQUESTS_PER_MINUTE`, which covers Cost Explorer and Budgets
-calls only. Spot prices change minute to minute. The plugin caches Spot and on-demand prices
+`FINFOCUS_AWS_CE_MAX_REQUESTS_PER_MINUTE`, which doesn't cover Spot or Price List
+calls. Spot prices change minute to minute. The plugin caches Spot and on-demand prices
 for five minutes and the advisor document for one hour. `Recommendation` has no
 expiry field, so treat the figures as a snapshot from the last few minutes, and
 ask again before acting on them.

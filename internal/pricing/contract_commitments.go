@@ -45,7 +45,7 @@ func (c *Calculator) GetContractCommitments(ctx context.Context, req *pbc.GetCon
 	if err != nil {
 		return nil, err
 	}
-	plans, err := lister.ListSavingsPlans(ctx)
+	plans, err := lister.ListSavingsPlans(c.withCostBudget(ctx, nil))
 	if err != nil {
 		return nil, savingsPlansError(err)
 	}
@@ -102,6 +102,9 @@ func (c *Calculator) savingsPlanListerFor(ctx context.Context) (savingsPlanListe
 func savingsPlansError(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return status.FromContextError(err).Err()
+	}
+	if errors.Is(err, client.ErrRateLimited) {
+		return statusWithDetail(codes.ResourceExhausted, "savings plans request budget exhausted", pbc.ErrorCode_ERROR_CODE_RATE_LIMITED)
 	}
 	// The Savings Plans API reports throttling with the generic AWS codes, which
 	// the shared Cost Explorer mapping does not list.

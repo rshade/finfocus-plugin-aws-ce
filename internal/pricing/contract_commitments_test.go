@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/savingsplans"
 	spTypes "github.com/aws/aws-sdk-go-v2/service/savingsplans/types"
 	"github.com/aws/smithy-go"
+	"github.com/rshade/finfocus-plugin-aws-ce/internal/client"
 	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 	"github.com/stretchr/testify/assert"
@@ -202,4 +204,28 @@ func TestSavingsPlanDuration(t *testing.T) {
 	assert.Equal(t, "1 Year", savingsPlanDuration(365*day))
 	assert.Equal(t, "3 Years", savingsPlanDuration(3*365*day))
 	assert.Equal(t, "90 Days", savingsPlanDuration(90*day))
+}
+
+type endlessSavingsPlansAPI struct{ calls int }
+
+func (f *endlessSavingsPlansAPI) DescribeSavingsPlans(context.Context, *savingsplans.DescribeSavingsPlansInput, ...func(*savingsplans.Options)) (*savingsplans.DescribeSavingsPlansOutput, error) {
+	f.calls++
+	return &savingsplans.DescribeSavingsPlansOutput{
+		SavingsPlans: []spTypes.SavingsPlan{savingsPlan(f.calls, spTypes.SavingsPlanStateActive, "2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z")},
+		NextToken:    aws.String("next"),
+	}, nil
+}
+
+func TestGetContractCommitmentsSharesTheRequestBudget(t *testing.T) {
+	api := &endlessSavingsPlansAPI{}
+	calc := NewCalculator()
+	calc.maxRequestsPerMinute = 3
+	calc.maxWait = 0
+	calc.savingsPlans = client.NewSavingsPlansClientWithAPI(api)
+
+	for range 2 {
+		_, err := calc.GetContractCommitments(context.Background(), &pbc.GetContractCommitmentsRequest{})
+		assert.Equal(t, codes.ResourceExhausted, status.Code(err))
+	}
+	assert.Equal(t, 3, api.calls, "the limit covers every page and every call")
 }

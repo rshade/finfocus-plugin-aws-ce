@@ -54,6 +54,18 @@ remain one result per group for the whole period.
 - **WHEN** an EC2 instance query covers three days and the last day is estimated
 - **THEN** the response has three results, dated by day, and all three are `BILLED`
 
+### Requirement: Keep the account a cost was fetched with
+
+When the plugin uses its own account as the billing account, that account SHALL
+belong to the credentials that read the cost, and a cached row SHALL keep it.
+Covered by `TestCachedCommitmentRowKeepsTheAccountItWasFetchedWith` and
+`TestCommitmentRowAccountComesFromTheCredentialsThatReadTheCost`.
+
+#### Scenario: Process credentials change
+
+- **WHEN** the process credentials change to another account after a commitment row is cached
+- **THEN** the cached row still names the account it was fetched with
+
 ### Requirement: Name the commitment a row is billed under
 
 A result grouped under a reservation or Savings Plan SHALL carry every such
@@ -66,12 +78,12 @@ account SHALL have no FOCUS record.
 
 #### Scenario: Savings Plan usage row without a billing account
 
-- **WHEN** a usage row is attributed to one Savings Plan and the request has no billing account
+- **WHEN** a usage row read with the plugin's own credentials is attributed to one Savings Plan, the plugin's account is available, and the request has no billing account
 - **THEN** the result carries a FOCUS record whose `contract_applied` names the Savings Plan ARN
 
 #### Scenario: Instance in a linked account
 
-- **WHEN** payer credentials query an instance ARN in a linked account, the request has no billing account, and Cost Explorer attributes a row to a Savings Plan
+- **WHEN** the plugin's own payer credentials query an instance ARN in a linked account, the plugin's account is available, the request has no billing account, and Cost Explorer attributes a row to a Savings Plan
 - **THEN** the FOCUS record names the payer as the billing account and the linked account as the sub account
 
 #### Scenario: Host credentials and a bare instance id

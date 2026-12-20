@@ -92,23 +92,25 @@ func (cm *CacheManager) getEntry(key string) (CacheEntry, bool) {
 
 // Set stores a cache entry for cm.ttl.
 func (cm *CacheManager) Set(key string, results []CostEntry) error {
-	_, err := cm.SetWithTTL(key, results, cm.ttl)
+	_, err := cm.SetWithTTL(key, results, nil, cm.ttl)
 	return err
 }
 
 // SetWithTTL stores a cache entry that expires after ttl.
 // ttl applies only to this entry. It does not change the manager default.
-func (cm *CacheManager) SetWithTTL(key string, results []CostEntry, ttl time.Duration) (time.Time, error) {
+// pluginAccount is CacheEntry.PluginAccount.
+func (cm *CacheManager) SetWithTTL(key string, results []CostEntry, pluginAccount *string, ttl time.Duration) (time.Time, error) {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
 	now := time.Now().UTC()
 	expires := now.Add(ttl)
 	entry := CacheEntry{
-		QueryKey:  key,
-		Results:   results,
-		CreatedAt: now,
-		ExpiresAt: expires,
+		QueryKey:      key,
+		Results:       results,
+		CreatedAt:     now,
+		ExpiresAt:     expires,
+		PluginAccount: pluginAccount,
 	}
 
 	cm.memoryCache[key] = entry
