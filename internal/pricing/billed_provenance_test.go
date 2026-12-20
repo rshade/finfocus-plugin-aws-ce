@@ -127,7 +127,7 @@ func TestBuildResponseCommitmentRowsNameTheirCommitment(t *testing.T) {
 			if tc.usage > 0 {
 				entry.HasUsage, entry.UsageAmount, entry.UsageUnit = true, tc.usage, "Hrs"
 			}
-			resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), focusAccounts{plugin: "210987654321", resource: "123456789012"}, true)
+			resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), focusAccounts{plugin: "210987654321", resource: "123456789012"}, ec2ResourcePlan(bareInstanceID, "123456789012"))
 			require.NoError(t, err)
 			require.Len(t, resp.GetResults(), 1)
 			record := resp.GetResults()[0].GetFocusRecord()
@@ -145,13 +145,24 @@ func TestBuildResponseCommitmentRowsNameTheirCommitment(t *testing.T) {
 	}
 }
 
-func TestBuildResponseKeepsCallerBillingAccountOnCommitmentRows(t *testing.T) {
+func TestBuildResponseNamesTheResourceAccountWithoutACommitment(t *testing.T) {
 	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
-	entry := CostEntry{Timestamp: day, PeriodEnd: day.Add(24 * time.Hour), Amount: 2.5, Currency: "USD", Service: "AmazonEC2", SavingsPlanARN: savingsPlanKey, HasUsage: true, UsageAmount: 24, UsageUnit: "Hrs"}
-	resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), focusAccounts{caller: "999999999999", plugin: "210987654321", resource: "123456789012"}, false)
+	entry := CostEntry{Timestamp: day, PeriodEnd: day.Add(24 * time.Hour), Amount: 2.5, Currency: "USD", Service: bareInstanceID}
+	resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), focusAccounts{caller: "999999999999", resource: "123456789012"}, ec2ResourcePlan(bareInstanceID, "123456789012"))
 	require.NoError(t, err)
 	record := resp.GetResults()[0].GetFocusRecord()
 	assert.Equal(t, "999999999999", record.GetBillingAccountId())
+	assert.Equal(t, "123456789012", record.GetSubAccountId())
+}
+
+func TestBuildResponseKeepsCallerBillingAccountOnCommitmentRows(t *testing.T) {
+	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	entry := CostEntry{Timestamp: day, PeriodEnd: day.Add(24 * time.Hour), Amount: 2.5, Currency: "USD", Service: "AmazonEC2", SavingsPlanARN: savingsPlanKey, HasUsage: true, UsageAmount: 24, UsageUnit: "Hrs"}
+	resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), focusAccounts{caller: "999999999999", plugin: "210987654321", resource: "123456789012"}, costQueryPlan{})
+	require.NoError(t, err)
+	record := resp.GetResults()[0].GetFocusRecord()
+	assert.Equal(t, "999999999999", record.GetBillingAccountId())
+	assert.Equal(t, "123456789012", record.GetSubAccountId())
 	assert.Equal(t, []string{savingsPlanKey}, appliedIDs(t, record))
 }
 
@@ -183,7 +194,7 @@ func costRow(day, amount string, estimated bool) client.CostResult {
 func TestBuildResponseNeverInventsABillingAccount(t *testing.T) {
 	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
 	entry := CostEntry{Timestamp: day, PeriodEnd: day.Add(24 * time.Hour), Amount: 2.5, Currency: "USD", Service: "AmazonEC2", SavingsPlanARN: savingsPlanKey}
-	resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), focusAccounts{resource: "123456789012"}, true)
+	resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), focusAccounts{resource: "123456789012"}, ec2ResourcePlan(bareInstanceID, "123456789012"))
 	require.NoError(t, err)
 	assert.Nil(t, resp.GetResults()[0].GetFocusRecord())
 }
@@ -206,7 +217,7 @@ func TestResourceLevelDayResultsSumToTheAggregatedAmountAndStayInsideTheirDay(t 
 	}
 	assert.InDelta(t, merged[0].Amount, sum, 1e-9)
 
-	resp, err := NewCalculator().buildResponse(days, time.Now().Add(time.Hour), focusAccounts{caller: "123456789012"}, true)
+	resp, err := NewCalculator().buildResponse(days, time.Now().Add(time.Hour), focusAccounts{caller: "123456789012"}, ec2ResourcePlan(bareInstanceID, "123456789012"))
 	require.NoError(t, err)
 	require.Len(t, resp.GetResults(), 3)
 	for i, result := range resp.GetResults() {
@@ -244,7 +255,7 @@ func TestFocusRecordsNeverCarryAPlaceholderAccount(t *testing.T) {
 	day := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
 	entry := CostEntry{Timestamp: day, PeriodEnd: day.Add(24 * time.Hour), Amount: 1, Currency: "USD", Service: "AmazonEC2", SavingsPlanARN: savingsPlanKey}
 
-	_, err := focusFor(entry, false)
+	_, err := focusFor(entry, costQueryPlan{})
 	require.Error(t, err, "focusFor must refuse an empty account")
 
 	for _, tc := range []struct {
@@ -257,7 +268,7 @@ func TestFocusRecordsNeverCarryAPlaceholderAccount(t *testing.T) {
 		{"arn account alone", focusAccounts{resource: "123456789012"}, ""},
 		{"none", focusAccounts{}, ""},
 	} {
-		resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), tc.accounts, false)
+		resp, err := NewCalculator().buildResponse([]CostEntry{entry}, time.Now().Add(time.Hour), tc.accounts, costQueryPlan{})
 		require.NoError(t, err, tc.name)
 		record := resp.GetResults()[0].GetFocusRecord()
 		if tc.want == "" {

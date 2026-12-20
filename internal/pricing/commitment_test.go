@@ -52,7 +52,7 @@ func TestCommitmentLineMapsToFocusRecord(t *testing.T) {
 				t.Fatalf("aggregate costs=%v err=%v", costs, err)
 			}
 			costs[0].AccountID = "123456789012"
-			rec, err := focusFor(costs[0], false)
+			rec, err := focusFor(costs[0], costQueryPlan{})
 			if err != nil {
 				t.Fatal(err)
 			}

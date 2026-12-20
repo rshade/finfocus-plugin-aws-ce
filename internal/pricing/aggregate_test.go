@@ -49,7 +49,7 @@ func TestAggregateCosts_FocusPeriodUsesLatestExclusiveEnd(t *testing.T) {
 		t.Fatalf("period end = %s", costs[0].PeriodEnd)
 	}
 	costs[0].AccountID = "123456789012"
-	record, err := focusFor(costs[0], false)
+	record, err := focusFor(costs[0], costQueryPlan{})
 	if err != nil {
 		t.Fatal(err)
 	}

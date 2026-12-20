@@ -184,7 +184,7 @@ func costMergeKey(row client.CostResult) string {
 	return row.ServiceName + "\x00" + row.ReservationARN + "\x00" + row.SavingsPlanARN
 }
 
-func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error) {
+func focusFor(entry CostEntry, plan costQueryPlan) (*pbc.FocusCostRecord, error) {
 	start := entry.Timestamp.UTC()
 	end := entry.PeriodEnd.UTC()
 	if !end.After(start) {
@@ -211,11 +211,11 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 	ri := entry.ReservationARN
 	sp := entry.SavingsPlanARN
 	serviceName := entry.Service
-	if resourceLevel {
+	if plan.resourceLevel {
 		if serviceName == "" {
-			return nil, fmt.Errorf("missing EC2 resource group identity")
+			return nil, errors.New("missing resource group identity")
 		}
-		serviceName = "Amazon Elastic Compute Cloud - Compute"
+		serviceName = plan.serviceName
 	}
 	if serviceName == "" && (ri != "" || sp != "") {
 		serviceName = "unknown"
@@ -259,8 +259,8 @@ func focusFor(entry CostEntry, resourceLevel bool) (*pbc.FocusCostRecord, error)
 	if entry.SubAccountID != "" {
 		builder = builder.WithSubAccount(entry.SubAccountID, entry.SubAccountID)
 	}
-	if resourceLevel {
-		builder = builder.WithResource(entry.Service, "", "aws:ec2/instance:Instance")
+	if plan.resourceLevel {
+		builder = builder.WithResource(entry.Service, "", plan.resourceType)
 	}
 	if commitmentID != "" {
 		builder = builder.WithCommitmentDiscount(

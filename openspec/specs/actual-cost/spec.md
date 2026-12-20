@@ -66,13 +66,25 @@ Covered by `TestCachedCommitmentRowKeepsTheAccountItWasFetchedWith` and
 - **WHEN** the process credentials change to another account after a commitment row is cached
 - **THEN** the cached row still names the account it was fetched with
 
+### Requirement: Describe the queried resource
+
+For a resource-level query, a FOCUS record SHALL name the service that bills the
+resource, the resource's own type, and the account in its ARN as the sub
+account, whether or not the caller sent a billing account. The type SHALL be
+empty when the plugin can't tell it. Covered by
+`TestFocusRecordDescribesTheQueriedResource`.
+
+#### Scenario: Lambda function on a Savings Plan
+
+- **WHEN** a caller queries a Lambda function ARN and Cost Explorer attributes a row to a Savings Plan
+- **THEN** the FOCUS record names AWS Lambda and never an EC2 instance
+
 ### Requirement: Name the commitment a row is billed under
 
 A result grouped under a reservation or Savings Plan SHALL carry every such
 commitment id in its FOCUS record `contract_applied` object, including usage
 rows. Without `billing_account_id` the record SHALL use the plugin's own account
-as the billing account, and the account of the resource's ARN as the sub
-account, never as the billing account. The plugin SHALL NOT use its own account
+as the billing account, never the account in the resource's ARN. The plugin SHALL NOT use its own account
 when the request carries host-supplied credentials. A row with no billing
 account SHALL have no FOCUS record.
 
