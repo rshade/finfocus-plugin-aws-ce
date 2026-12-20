@@ -20,7 +20,7 @@ goreleaser = "2.20.6"
 node = "26"
 
 # Markdown linting CLI.
-"npm:markdownlint-cli2" = "0.24.2"
+"npm:markdownlint-cli2" = "0.25.0"
 "npm:@fission-ai/openspec" = "1.17.0"
 
 # Lints GitHub workflow YAML files.
