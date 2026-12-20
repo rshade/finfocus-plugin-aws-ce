@@ -772,12 +772,8 @@ func (c *Calculator) buildResponse(costs []CostEntry, expires time.Time, account
 				return nil, status.Errorf(codes.Internal, "translating AWS costs to FOCUS: %v", err)
 			}
 		}
-		provenance := pbc.CostProvenance_COST_PROVENANCE_BILLED
-		if cost.Estimated {
-			provenance = pbc.CostProvenance_COST_PROVENANCE_ESTIMATED
-		}
 		results = append(results, &pbc.ActualCostResult{
-			Provenance:  provenance,
+			Provenance:  pbc.CostProvenance_COST_PROVENANCE_BILLED,
 			Timestamp:   timestamppb.New(cost.Timestamp.UTC()),
 			Cost:        cost.Amount,
 			UsageAmount: usage,

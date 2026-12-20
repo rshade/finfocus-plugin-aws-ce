@@ -32,15 +32,15 @@ calling Cost Explorer. Covered by `TestGetActualCost_BareInstanceID` in
 
 ### Requirement: Mark actual cost provenance
 
-The plugin SHALL set `provenance` on every actual-cost result: `BILLED` when
-Cost Explorer has finalized every contributing period, and `ESTIMATED` when it
-marks any contributing period estimated.
+The plugin SHALL set `provenance` to `BILLED` on every actual-cost result,
+because every amount is read from Cost Explorer. `BILLED` includes a billing
+period that is still open, so Cost Explorer's `Estimated` flag SHALL NOT change
+the provenance.
 
-#### Scenario: Estimated day
+#### Scenario: Open billing period
 
 - **WHEN** Cost Explorer returns a period with `Estimated` true
-- **THEN** the result for that period carries `COST_PROVENANCE_ESTIMATED`
-- **AND** a result built only from finalized periods carries `COST_PROVENANCE_BILLED`
+- **THEN** the result for that period carries `COST_PROVENANCE_BILLED`
 
 ### Requirement: Return resource-level costs per day
 
@@ -51,7 +51,7 @@ remain one result per group for the whole period.
 #### Scenario: Three days of one instance
 
 - **WHEN** an EC2 instance query covers three days and the last day is estimated
-- **THEN** the response has three results, dated by day, and only the last is `ESTIMATED`
+- **THEN** the response has three results, dated by day, and all three are `BILLED`
 
 ### Requirement: Name the commitment a row is billed under
 

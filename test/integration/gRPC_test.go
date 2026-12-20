@@ -97,7 +97,7 @@ func TestPluginSubprocessGRPC(t *testing.T) {
 	if resp.GetResults()[0].GetFocusRecord().GetExtendedColumns()["estimated"] != "true" {
 		t.Fatal("estimated metadata missing")
 	}
-	if resp.GetResults()[0].GetProvenance() != pbc.CostProvenance_COST_PROVENANCE_ESTIMATED {
+	if resp.GetResults()[0].GetProvenance() != pbc.CostProvenance_COST_PROVENANCE_BILLED {
 		t.Fatalf("estimated day provenance=%s", resp.GetResults()[0].GetProvenance())
 	}
 	commitments, err := pbc.NewSupplementalDatasetServiceClient(proc.Conn()).GetContractCommitments(ctx, &pbc.GetContractCommitmentsRequest{})

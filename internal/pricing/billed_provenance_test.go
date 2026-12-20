@@ -48,7 +48,7 @@ func threeDayCalc(key string) *Calculator {
 	return calc
 }
 
-func TestGetActualCostResourceLevelReturnsOneBilledOrEstimatedResultPerDay(t *testing.T) {
+func TestGetActualCostResourceLevelReturnsOneBilledResultPerDay(t *testing.T) {
 	start, end := recentCostWindow()
 	resp, err := threeDayCalc(bareInstanceID).GetActualCost(context.Background(), costRequest(bareInstanceID, "", start, end, nil))
 	require.NoError(t, err)
@@ -58,7 +58,7 @@ func TestGetActualCostResourceLevelReturnsOneBilledOrEstimatedResultPerDay(t *te
 	wantProvenance := []pbc.CostProvenance{
 		pbc.CostProvenance_COST_PROVENANCE_BILLED,
 		pbc.CostProvenance_COST_PROVENANCE_BILLED,
-		pbc.CostProvenance_COST_PROVENANCE_ESTIMATED,
+		pbc.CostProvenance_COST_PROVENANCE_BILLED,
 	}
 	for i, result := range resp.GetResults() {
 		assert.Equal(t, time.Date(2026, 12, 12+i, 0, 0, 0, 0, time.UTC), result.GetTimestamp().AsTime(), "day %d", i)
@@ -68,13 +68,13 @@ func TestGetActualCostResourceLevelReturnsOneBilledOrEstimatedResultPerDay(t *te
 	}
 }
 
-func TestGetActualCostTotalsStayAggregatedAndEstimatedWhenAnyDayIs(t *testing.T) {
+func TestGetActualCostTotalsStayAggregatedAndBilledInAnOpenMonth(t *testing.T) {
 	start, end := recentCostWindow()
 	resp, err := threeDayCalc("Amazon Elastic Compute Cloud - Compute").GetActualCost(context.Background(), costRequest("aws-account-total", "", start, end, nil))
 	require.NoError(t, err)
 	require.Len(t, resp.GetResults(), 1)
 	assert.InDelta(t, 6, resp.GetResults()[0].GetCost(), 1e-9)
-	assert.Equal(t, pbc.CostProvenance_COST_PROVENANCE_ESTIMATED, resp.GetResults()[0].GetProvenance())
+	assert.Equal(t, pbc.CostProvenance_COST_PROVENANCE_BILLED, resp.GetResults()[0].GetProvenance())
 }
 
 func TestGetActualCostFinalizedDaysAreBilled(t *testing.T) {

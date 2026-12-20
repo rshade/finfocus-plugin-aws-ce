@@ -6,8 +6,9 @@ with no `billing_account_id`, and reads each result as a day bucket
 
 ## Decisions
 
-- Provenance is per result. Aggregated totals are `ESTIMATED` when any
-  contributing day is, which is the conservative rank for a mixed total.
+- Every result is `BILLED`. Cost Explorer marks every day of an open month
+  `Estimated`, including days that have fully posted, so that flag only sets the
+  cache lifetime.
 - Per-day results apply to `resourceLevel` plans only. They are the only plans
   core's billed rate reads, and the 14-day limit bounds the row count. Totals
   keep the documented one-row-per-group shape.

@@ -9,7 +9,7 @@ caller sent a billing account, and it served no commitment dataset.
 
 ## What Changes
 
-- Mark each actual-cost result `BILLED`, or `ESTIMATED` when Cost Explorer marks a contributing period estimated.
+- Mark each actual-cost result `BILLED`, including results from a billing period that is still open.
 - Return one result per UTC day for resource-level queries, so estimated days can be dropped one by one. Account and service totals stay aggregated.
 - Put the commitment id of a row grouped under exactly one reservation or Savings Plan in `contract_applied`, including usage rows, and build the FOCUS record for such rows without a billing account.
 - Implement `GetContractCommitments` from `savingsplans:DescribeSavingsPlans` and advertise `PLUGIN_CAPABILITY_CONTRACT_COMMITMENTS`.
