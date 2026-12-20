@@ -456,3 +456,57 @@ func TestFailedAccountLookupIsCachedOnlyBriefly(t *testing.T) {
 	require.NotEmpty(t, resp.GetResults())
 	assert.WithinDuration(t, time.Now().Add(recentCostTTL), resp.GetResults()[0].GetExpiresAt().AsTime(), time.Minute)
 }
+
+func TestGetActualCostAcrossRetention(t *testing.T) {
+	now := time.Date(2026, 12, 20, 13, 0, 0, 0, time.UTC)
+	api := &mockCostExplorerAPI{GetCostAndUsageFunc: func(context.Context, *costexplorer.GetCostAndUsageInput, ...func(*costexplorer.Options)) (*costexplorer.GetCostAndUsageOutput, error) {
+		firstDay := dayResult("2026-12-06", "2026-12-07", true, bareInstanceID, "4")
+		// A separate volume charge adds cost without adding a billed date.
+		firstDay.Groups = append(firstDay.Groups, types.Group{
+			Keys:    []string{"vol-0123456789abcdef0"},
+			Metrics: map[string]types.MetricValue{"UnblendedCost": {Amount: aws.String("1"), Unit: aws.String("USD")}},
+		})
+		return &costexplorer.GetCostAndUsageOutput{ResultsByTime: []types.ResultByTime{
+			firstDay,
+			dayResult("2026-12-08", "2026-12-09", true, bareInstanceID, "0"),
+			dayResult("2026-12-20", "2026-12-21", true, bareInstanceID, "0.5"),
+		}}, nil
+	}}
+	calc, _ := cachedCalc(t, api)
+	calc.now = func() time.Time { return now }
+	var req *pbc.GetActualCostRequest
+	for _, count := range []int{6, 2} {
+		req = costRequest(bareInstanceID, "", now.AddDate(0, 0, -14-count), now, nil)
+		resp, err := calc.GetActualCost(context.Background(), req)
+		require.NoError(t, err)
+		require.Len(t, resp.GetResults(), count+4)
+		var total float64
+		for i, row := range resp.GetResults() {
+			total += row.GetCost()
+			if i < count {
+				assert.Equal(t, now.Truncate(24*time.Hour).AddDate(0, 0, i-14-count), row.GetTimestamp().AsTime())
+				assert.Equal(t, 2.5, row.GetCost())
+				assert.Equal(t, pbc.CostProvenance_COST_PROVENANCE_ESTIMATED, row.GetProvenance())
+			} else {
+				assert.Equal(t, pbc.CostProvenance_COST_PROVENANCE_BILLED, row.GetProvenance())
+			}
+		}
+		assert.Equal(t, 5.5+2.5*float64(count), total)
+	}
+	require.Len(t, api.resourceCalls, 1)
+	assert.Equal(t, "2026-12-06", aws.ToString(api.resourceCalls[0].TimePeriod.Start))
+	empty, _ := newEmptyResourceCalc()
+	empty.now = calc.now
+	_, err := empty.GetActualCost(context.Background(), req)
+	const missingRate = "no completed day with billed data"
+	assertInvalidArgument(t, err, missingRate)
+
+	todayOnly, _ := cachedCalc(t, &mockCostExplorerAPI{GetCostAndUsageFunc: func(context.Context, *costexplorer.GetCostAndUsageInput, ...func(*costexplorer.Options)) (*costexplorer.GetCostAndUsageOutput, error) {
+		return &costexplorer.GetCostAndUsageOutput{ResultsByTime: []types.ResultByTime{
+			dayResult("2026-12-20", "2026-12-21", true, bareInstanceID, "0.5"),
+		}}, nil
+	}})
+	todayOnly.now = calc.now
+	_, err = todayOnly.GetActualCost(context.Background(), req)
+	assertInvalidArgument(t, err, missingRate)
+}

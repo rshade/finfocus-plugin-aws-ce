@@ -179,7 +179,7 @@ to Cost Explorer service names and sends other service codes unchanged. These
 resource identity forms have no live verification. Missing AWS rows return
 `NotFound`, even when `Supports` accepts the resource.
 
-| Query | Identity | AWS operation | Start-time limit |
+| Query | Identity | AWS operation | AWS billing history |
 | --- | --- | --- | --- |
 | EC2 instance | Bare `i-` id with 8 to 17 lowercase hex characters, or EC2 instance ARN | `GetCostAndUsageWithResources` | Last 14 days |
 | EC2 root volume | Instance `attributes.rootBlockDevice.volumeId` (object or one-item list) matching `vol-` | `GetCostAndUsageWithResources` (`EC2 - Other`) | Last 14 days |
@@ -187,6 +187,21 @@ resource identity forms have no live verification. Missing AWS rows return
 | Account totals | Descriptor type `aws:account`, any non-empty id, no ARN | `GetCostAndUsage` | Last 14 months |
 | Service totals | Descriptor type `aws:service`, exact Cost Explorer service name as id, no ARN | `GetCostAndUsage` | Last 14 months |
 | Legacy account totals | `resource_id: "aws-account-total"`, no ARN | `GetCostAndUsage` | Last 14 months |
+
+Resource billing history starts at midnight UTC 14 days before today. For a
+request that starts earlier, the plugin queries AWS from that boundary through
+the requested end. It returns one estimate per earlier UTC date, including the
+start date. The daily rate is the sum of all returned charges before today
+(including root volume charges) divided by the number of distinct billed dates
+before today. A zero-cost group counts. A date without a group stays absent
+inside the billing window. Today's partial charges remain billed and do not
+affect the rate. AWS's `Estimated` flag has no effect on provenance.
+
+For example, completed days costing $4 and $0 give a $2 daily estimate.
+This can overstate costs if the resource was stopped on earlier dates.
+Sum all rows for the requested total. If estimates are needed and there is
+no completed billed date, the plugin returns `InvalidArgument` so another
+plugin can answer.
 
 Service and account totals return one row per service, and per commitment when
 one applies, for the whole requested period. They don't return one row per day.
@@ -257,8 +272,8 @@ Each `ActualCostResult` contains:
 | `source` | string | `aws-ce`, or `aws-ce:root-volume` for an EC2 instance's root EBS volume rows |
 | `usage_amount`, `usage_unit` | double, string | Zero and empty for these queries |
 | `expires_at` | `Timestamp` | Expiry based on the cache policy |
-| `provenance` | `CostProvenance` | `BILLED` for every result, including a billing period that is still open. The newest days can still be posting |
-| `focus_record` | `FocusCostRecord` | Present when the caller supplies `billing_account_id`. Without it, present for a row that names a reservation, a Savings Plan, or both, when an account is available as described in [FOCUS records](#focus-records) |
+| `provenance` | `CostProvenance` | `BILLED` for AWS rows, including open periods. `ESTIMATED` for dates before retention |
+| `focus_record` | `FocusCostRecord` | Absent on estimated days. For billed rows, present when the caller supplies `billing_account_id`. Without it, present for a row that names a reservation, a Savings Plan, or both, when an account is available as described in [FOCUS records](#focus-records) |
 
 ### FOCUS records
 

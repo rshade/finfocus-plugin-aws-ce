@@ -88,7 +88,8 @@ a risk score of 0.0 means unknown. See [Spot recommendations](docs/recommendatio
 The caller must supply `billing_account_id` for FOCUS output. Without it,
 the plugin returns actual costs with no FOCUS record. Credential keys are plugin
 conventions documented in [AWS credentials](docs/CREDENTIALS.md). Resource
-queries need account opt-in, cover 14 days, and can lag 24 to 48 hours.
+queries need account opt-in. Billing data covers 14 days and can lag 24 to 48 hours.
+Earlier dates use the average charge per completed billed date in the request.
 Pulumi Environments, Secrets, and Configuration supplied an AWS identity for
 live checks. After the owner granted Cost Explorer read permission, the plugin
 matched nine live service totals for 2026-09-27 through 2026-10-04.

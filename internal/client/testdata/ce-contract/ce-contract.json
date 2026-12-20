@@ -1117,16 +1117,14 @@
       "kind": "resource_id"
     },
     {
-      "confidence": "High (API reference)",
+      "confidence": "Plugin contract",
       "expect": {
-        "grpc_code": "InvalidArgument or OutOfRange",
-        "note": "resource-level data covers the last 14 days only; the error must say so. Account and service totals reach back 14 months",
-        "outcome": "error"
+        "outcome": "Six estimated days at $1 each and one billed day at $1"
       },
       "id": "resource_id:older_than_14_days",
       "input": "arn:aws:ec2:us-east-1:123456789012:instance/i-0abc123def4567890",
       "kind": "resource_id",
-      "request_age_days": 40
+      "request_age_days": 20
     }
   ],
   "generated_at": "2026-10-01T23:34:23Z",

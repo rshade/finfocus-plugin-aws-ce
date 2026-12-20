@@ -24,6 +24,7 @@ import (
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -264,17 +265,17 @@ func supportsByResourceType(resourceType string) (bool, string) {
 	case "aws:account", "aws:service":
 		return true, ""
 	case strings.ToLower(pulumiEC2InstanceType):
-		return true, "EC2 resource costs require Cost Explorer resource-level opt-in, an instance id, and cover the last 14 days"
+		return true, "EC2 resource costs require Cost Explorer resource-level opt-in, an instance id, and have 14 days of billing history"
 	default:
-		return true, fmt.Sprintf("resource-level cost for %s is unverified, requires Cost Explorer resource-level opt-in, and covers the last 14 days", resourceType)
+		return true, fmt.Sprintf("resource-level cost for %s is unverified, requires Cost Explorer resource-level opt-in, and has 14 days of billing history", resourceType)
 	}
 }
 
 func resourceLevelReason(plan costQueryPlan) string {
 	if plan.unverified {
-		return fmt.Sprintf("resource-level cost for %s is unverified, requires Cost Explorer resource-level opt-in, and covers the last 14 days", plan.serviceName)
+		return fmt.Sprintf("resource-level cost for %s is unverified, requires Cost Explorer resource-level opt-in, and has 14 days of billing history", plan.serviceName)
 	}
-	return "EC2 resource costs require Cost Explorer resource-level opt-in and cover the last 14 days"
+	return "EC2 resource costs require Cost Explorer resource-level opt-in and have 14 days of billing history"
 }
 
 func invalidResourceReason(detail string) string {
@@ -425,11 +426,33 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 	if err != nil {
 		return nil, err
 	}
-	if err := validateCostLookback(plan, startTime, c.currentTime()); err != nil {
-		logger.Error().Time("start", startTime).Err(err).Msg("Date range exceeds AWS limits")
-		return nil, err
+	now := c.currentTime().UTC()
+	today := now.Truncate(24 * time.Hour)
+	boundary := today.AddDate(0, 0, -14)
+	if plan.resourceLevel && startTime.Before(boundary) {
+		if !endTime.After(boundary) {
+			return nil, resourceLookbackError()
+		}
+		// Use the retained interval for both the AWS query and its cache key.
+		retained := proto.CloneOf(req)
+		retained.Start = timestamppb.New(boundary)
+		resp, err := c.billedActualCost(ctx, logger, retained, plan, true)
+		if err != nil {
+			return nil, err
+		}
+		return prependEstimates(resp, startTime, boundary, today)
 	}
+	if !plan.resourceLevel && startTime.Before(now.AddDate(0, -14, 0)) {
+		return nil, statusWithDetail(codes.InvalidArgument,
+			fmt.Sprintf("invalid time range: start time (%s) exceeds 14 months lookback limit", startTime.Format(time.RFC3339)),
+			pbc.ErrorCode_ERROR_CODE_INVALID_TIME_RANGE)
+	}
+	return c.billedActualCost(ctx, logger, req, plan, false)
+}
 
+func (c *Calculator) billedActualCost(ctx context.Context, logger zerolog.Logger, req *pbc.GetActualCostRequest, plan costQueryPlan, needsRate bool) (*pbc.GetActualCostResponse, error) {
+	resourceID := req.GetResourceId()
+	startTime, endTime := req.GetStart().AsTime().UTC(), req.GetEnd().AsTime().UTC()
 	var pages int
 	ctx = c.withCostBudget(ctx, &pages)
 
@@ -471,6 +494,9 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 		clientCosts, err = ce.GetAttributedCost(ctx, filter, startTime, endTime, cacheGranularity)
 	}
 	if err != nil {
+		if needsRate && errors.Is(err, client.ErrNoCostData) {
+			return nil, resourceRateUnavailableError()
+		}
 		if errors.Is(err, client.ErrRateLimited) {
 			logger.Warn().Int("ce_requests", pages).Msg("Cost Explorer request limit reached")
 			return nil, statusWithDetail(codes.ResourceExhausted, err.Error(), pbc.ErrorCode_ERROR_CODE_RATE_LIMITED)
@@ -501,6 +527,9 @@ func (c *Calculator) GetActualCost(ctx context.Context, req *pbc.GetActualCostRe
 		return nil, mapCostError(resourceID, err)
 	}
 	if len(costs) == 0 {
+		if needsRate {
+			return nil, resourceRateUnavailableError()
+		}
 		return nil, statusWithDetail(codes.NotFound, pluginsdk.NoDataError(resourceID).Error(), pbc.ErrorCode_ERROR_CODE_RESOURCE_NOT_FOUND)
 	}
 
@@ -786,28 +815,43 @@ func ec2InstanceID(resource string) (string, bool) {
 	return "", false
 }
 
-func validateCostLookback(plan costQueryPlan, start, now time.Time) error {
-	now = now.UTC()
-	if plan.resourceLevel {
-		// Cost Explorer keeps whole UTC days, so the limit is a midnight.
-		if start.Before(now.Truncate(24*time.Hour).AddDate(0, 0, -14)) {
-			return statusWithDetail(
-				codes.InvalidArgument,
-				"resource-level cost data covers the last 14 days only",
-				pbc.ErrorCode_ERROR_CODE_INVALID_TIME_RANGE,
-			)
+func resourceLookbackError() error {
+	return statusWithDetail(codes.InvalidArgument, "resource-level cost data covers the last 14 days only", pbc.ErrorCode_ERROR_CODE_INVALID_TIME_RANGE)
+}
+
+func resourceRateUnavailableError() error {
+	return statusWithDetail(codes.InvalidArgument,
+		"cannot estimate earlier resource costs: the retained portion of the request has no completed day with billed data",
+		pbc.ErrorCode_ERROR_CODE_INVALID_TIME_RANGE)
+}
+
+// Count each billed date once, even when compute, volume and commitment
+// charges are separate rows. AWS marks open months Estimated, including
+// completed days, so only the UTC date determines eligibility.
+func prependEstimates(resp *pbc.GetActualCostResponse, start, boundary, today time.Time) (*pbc.GetActualCostResponse, error) {
+	days := make(map[time.Time]struct{})
+	var total float64
+	for _, row := range resp.GetResults() {
+		day := row.GetTimestamp().AsTime().Truncate(24 * time.Hour)
+		if !day.Before(boundary) && day.Before(today) {
+			days[day] = struct{}{}
+			total += row.GetCost()
 		}
-		return nil
 	}
-	limit := now.AddDate(0, -14, 0)
-	if start.Before(limit) {
-		return statusWithDetail(
-			codes.InvalidArgument,
-			fmt.Sprintf("invalid time range: start time (%s) exceeds 14 months lookback limit", start.Format(time.RFC3339)),
-			pbc.ErrorCode_ERROR_CODE_INVALID_TIME_RANGE,
-		)
+	if len(days) == 0 {
+		return nil, resourceRateUnavailableError()
 	}
-	return nil
+	rate := total / float64(len(days))
+	var estimates []*pbc.ActualCostResult
+	for day := start.Truncate(24 * time.Hour); day.Before(boundary); day = day.AddDate(0, 0, 1) {
+		estimates = append(estimates, &pbc.ActualCostResult{
+			Timestamp: timestamppb.New(day), Cost: rate, Source: PluginName,
+			Provenance: pbc.CostProvenance_COST_PROVENANCE_ESTIMATED,
+			ExpiresAt:  resp.GetResults()[0].GetExpiresAt(),
+		})
+	}
+	resp.Results = append(estimates, resp.GetResults()...)
+	return resp, nil
 }
 
 func mapCostError(resourceID string, err error) error {

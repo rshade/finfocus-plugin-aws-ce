@@ -21,27 +21,26 @@ identifiers differ, the ARN-derived ID SHALL take precedence. Covered by `TestGe
 
 ### Requirement: Resource query retention limit
 
-The plugin SHALL reject a resource cost query that starts before the 14 whole UTC
-days that precede today, before calling Cost Explorer. Covered by
-`TestValidateCostLookbackCountsWholeDays`, and by `TestGetActualCost_BareInstanceID` in
-`internal/pricing/calculator_test.go`.
+For resource requests starting before midnight UTC fourteen days ago the plugin SHALL query from that boundary to the requested end and prepend one estimate per earlier requested UTC date. The rate SHALL be the sum of all returned charges before today divided by the number of distinct billed dates before today, counting zero-cost groups. Missing dates within retention SHALL remain absent.
+
+#### Scenario: Overlapping period
+
+- **WHEN** a resource request begins twenty days ago and includes completed billed dates
+- **THEN** six daily estimates precede the billed rows
 
 #### Scenario: Old instance cost query
 
-- **WHEN** the caller requests an instance period older than 14 days
-- **THEN** the plugin returns `InvalidArgument` without making an AWS call
+- **WHEN** a request needs estimates and has no completed billed date
+- **THEN** the plugin returns InvalidArgument and skips AWS entirely if the period ends at or before the boundary
 
 ### Requirement: Mark actual cost provenance
 
-The plugin SHALL set `provenance` to `BILLED` on every actual-cost result,
-because every amount is read from Cost Explorer. `BILLED` includes a billing
-period that is still open, so Cost Explorer's `Estimated` flag SHALL NOT change
-the provenance.
+The plugin SHALL mark AWS rows BILLED regardless of the AWS Estimated flag and generated earlier days ESTIMATED.
 
 #### Scenario: Open billing period
 
-- **WHEN** Cost Explorer returns a period with `Estimated` true
-- **THEN** the result for that period carries `COST_PROVENANCE_BILLED`
+- **WHEN** AWS marks a returned period Estimated
+- **THEN** the corresponding row is still BILLED
 
 ### Requirement: Return resource-level costs per day
 
