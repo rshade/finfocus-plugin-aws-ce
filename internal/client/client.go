@@ -644,6 +644,16 @@ func isRetryableError(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	// Do not retry credential failures in the custom loop, which does not refresh
+	// credentials (aws-sdk-go-v2 v1.51+ classifies ExpiredToken as retryable).
+	var api smithy.APIError
+	if errors.As(err, &api) {
+		switch api.ErrorCode() {
+		case "ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId",
+			"UnrecognizedClientException", "AuthFailure":
+			return false
+		}
+	}
 	if standardRetryClassifier.IsErrorRetryable(err) {
 		return true
 	}
