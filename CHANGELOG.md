@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.7](https://github.com/rshade/finfocus-plugin-aws-ce/compare/v0.1.6...v0.1.7) (2026-12-20)
+
+
+### Features
+
+* **actual-cost:** mark billed provenance and serve Savings Plan commitments ([#137](https://github.com/rshade/finfocus-plugin-aws-ce/issues/137)) ([08bef69](https://github.com/rshade/finfocus-plugin-aws-ce/commit/08bef69d37dcf6662698355ca54d7e490f47b744))
+
+
+### Bug Fixes
+
+* **actual-cost:** estimate resource days before the 14-day retention ([#151](https://github.com/rshade/finfocus-plugin-aws-ce/issues/151)) ([b58e093](https://github.com/rshade/finfocus-plugin-aws-ce/commit/b58e0935ec6e2b4c632c241db46a84e757ef4159))
+* **actual-cost:** include an instance's root volume in its billed cost ([#150](https://github.com/rshade/finfocus-plugin-aws-ce/issues/150)) ([dccdc1e](https://github.com/rshade/finfocus-plugin-aws-ce/commit/dccdc1e38749e657c3697d2aa546a793106fc03b))
+
 ## [0.1.6](https://github.com/rshade/finfocus-plugin-aws-ce/compare/v0.1.5...v0.1.6) (2026-12-10)
 
 
